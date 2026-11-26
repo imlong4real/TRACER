@@ -128,6 +128,19 @@ def test_rescued_merge_skips_cell_guard_and_budget():
     assert _LAST_GATE_STATS["blocked_cumulative_dc"] == 0
 
 
+def test_rescue_is_tried_when_the_cell_guard_rejects():
+    """Stitch and the rescue are separate branches. This cell + partial pair
+    (ΔC ≈ -0.18) passes the -0.3 gate, so it never failed the gate; the -0.1
+    whole-cell guard rejects it in the Stitch branch, and the rescue still
+    gets to admit it."""
+    aux, df = _pair(etype_a="cell")
+    assert _n(df, aux, cell_delta_c_min=-0.1) == 2                 # Stitch alone: guard blocks
+    assert _LAST_GATE_STATS["blocked_cell_guard"] >= 1
+    assert _n(df, aux, cell_delta_c_min=-0.1, mahalanobis_d_rescue=1.0, rescue_delta_c_floor=-0.5) == 1
+    assert _LAST_GATE_STATS["merges_via_maha"] == 1
+    assert _LAST_GATE_STATS["blocked_cell_guard"] == 0
+
+
 def test_rescue_only_between_unmerged_entities():
     """The rescue joins two pre-stitch entities, never a group that has
     already merged. a1 + a2 (same program) merge through the gate; b sits

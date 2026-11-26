@@ -2094,55 +2094,60 @@ def stitch_entities_hierarchical(
 
         # recompute deltaC for current clusters (because a,b may have merged)
         dc_now, cu_now = compute_deltaC_roots(ra, rb)
+        _dc_real = (dc_now if np.isfinite(dc_now)
+                    and dc_now < _SPATIAL_OVERLAP_DC * 0.5 else 0.0)
+
+        # Two branches; a pair merges if either accepts it.
+        #
+        # STITCH: the ΔC gate, then the whole-cell guard and the cumulative
+        # budget. In "post" mode a ΔC-rejected pair still passes the gate if
+        # the (current-root) centroid test matches; that is the only way
+        # spatial can intervene in post-mode.
         post_override = False
-        maha_rescued = False
+        stitch_block = None
         if not _pair_passes_gate(dc_now, cu_now, ra, rb):
-            # ΔC says reject. In "post" mode, give the spatial gate
-            # one chance: if the (current-root) centroid test still
-            # matches, force the merge anyway. This is the only way
-            # spatial can intervene in post-mode.
             if (spatial_centroid_gate and spatial_gate_mode == "post"
                     and root_centroid is not None
                     and _spatial_overlap(ra, rb)):
                 post_override = True
-            elif (
-                mahalanobis_d_rescue is not None
-                and merger_depth[ra] == 0 and merger_depth[rb] == 0
-                and np.isfinite(dc_now)
-                and rescue_delta_c_floor < dc_now < 0.0
-            ):
-                # Mahalanobis RESCUE — override the ΔC reject when the
-                # two tx clouds are geometrically enmeshed. Only between
-                # two pre-stitch entities: once a group has merged, its tx
-                # cloud spans several pieces and D no longer says "one body".
+            else:
+                stitch_block = "gate"
+        if (stitch_block is None and _cell_guard_on and (has_cell[ra] or has_cell[rb])
+                and not (np.isfinite(dc_now) and dc_now >= cell_delta_c_min)):
+            stitch_block = "blocked_cell_guard"
+        if (stitch_block is None and _cum_on
+                and (cum_dc[ra] + cum_dc[rb] + _dc_real) < cumulative_delta_c_min):
+            stitch_block = "blocked_cumulative_dc"
+
+        # MAHALANOBIS RESCUE, tried only when Stitch rejects the pair: two
+        # pre-stitch entities whose tx clouds are enmeshed
+        # (D <= mahalanobis_d_rescue), at a coherence cost above
+        # rescue_delta_c_floor. Neither Stitch guard applies: the rescue is
+        # for cells whose programs are anti-correlated on the panel (e.g.
+        # EMT), so its ΔC is negative by construction. Once a group has
+        # merged, its tx cloud spans several pieces and D no longer says
+        # "one body", so both sides must be unmerged. Not charged to the
+        # cumulative budget.
+        maha_rescued = False
+        if stitch_block is not None:
+            if (mahalanobis_d_rescue is not None
+                    and merger_depth[ra] == 0 and merger_depth[rb] == 0
+                    and np.isfinite(dc_now)
+                    and rescue_delta_c_floor < dc_now < 0.0):
                 _LAST_GATE_STATS["mahalanobis_rescue_checks"] += 1
                 d = _mahalanobis_distance(ra, rb)
                 if np.isfinite(d) and d <= float(mahalanobis_d_rescue):
                     maha_rescued = True
                     _LAST_GATE_STATS["mahalanobis_rescues"] += 1
-                else:
-                    continue
-            else:
+            if not maha_rescued:
+                if stitch_block != "gate":
+                    _LAST_GATE_STATS[stitch_block] += 1
                 continue
+            _dc_real = 0.0   # a group already over budget still stops
 
-        # Merge-time guards (all off by default).
+        # Applies to both branches.
         if _merged_c_on and not (np.isfinite(cu_now) and cu_now >= merged_c_min):
             _LAST_GATE_STATS["blocked_merged_c"] += 1
-            continue
-        # A Mahalanobis-rescued merge skips the whole-cell guard and is not
-        # charged to the cumulative budget: the rescue exists for cells whose
-        # programs are anti-correlated on the panel (e.g. EMT), so its ΔC is
-        # negative by construction. merged_c_min still applies.
-        if (_cell_guard_on and not maha_rescued and (has_cell[ra] or has_cell[rb])
-                and not (np.isfinite(dc_now) and dc_now >= cell_delta_c_min)):
-            _LAST_GATE_STATS["blocked_cell_guard"] += 1
-            continue
-        _dc_real = (dc_now if np.isfinite(dc_now)
-                    and dc_now < _SPATIAL_OVERLAP_DC * 0.5 else 0.0)
-        if maha_rescued:
-            _dc_real = 0.0   # a group already over budget still stops
-        if _cum_on and (cum_dc[ra] + cum_dc[rb] + _dc_real) < cumulative_delta_c_min:
-            _LAST_GATE_STATS["blocked_cumulative_dc"] += 1
             continue
 
         # merge (choose new root)
