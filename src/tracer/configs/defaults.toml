@@ -367,8 +367,9 @@ min_local_tx_per_entity = 3
 # cell-consolidations that ΔC alone misses). Comment out the line
 # below (or set to "off" via code) to disable.
 mahalanobis_d_rescue = 1.0
-# 2026-11-24: SEG floor -0.2 -> -0.5. With deltaC_min = -0.3 a pair above
-# -0.3 already passes, so the rescue only acts in (floor, -0.3).
+# 2026-11-24: SEG floor -0.2 -> -0.5. The rescue is tried whenever Stitch
+# rejects a pair: below deltaC_min, or above it but blocked by
+# cell_delta_c_min or the cumulative budget.
 rescue_delta_c_floor = -0.5
 
 
