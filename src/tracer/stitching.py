@@ -793,8 +793,9 @@ def _stitch_entities_hierarchical_decomposable(
       1. Pre-compute per-original `(n_above, n_below, n_finite)` and
          per-spatial-pair cross primitives.
       2. DSU groups + max-heap of candidate-pair ΔC values.
-      3. On heap pop: check DSU root staleness; if stale, recompute
-         from current primitives and reinsert.
+      3. On heap pop: map both ends to their current DSU roots and
+         recompute ΔC. If it has fallen below the popped key, reinsert
+         the pair under the new ΔC; merge only pairs still on top.
       4. On merge: combine running primitive sums + cross-sums to all
          neighbour groups; push fresh ΔC entries for new candidate
          pairs to the heap.
@@ -1673,6 +1674,7 @@ def stitch_entities_hierarchical(
         "blocked_cumulative_dc": 0,      # merges stopped by cumulative_delta_c_min
         "requeued_pairs": 0,             # pairs pushed by requeue_neighbours
         "requeued_band_pairs": 0,        # of those, pushed for the rescue (ΔC in its band)
+        "reinserted_stale": 0,           # popped pairs whose ΔC had fallen, put back on the heap
     })
 
     # ----------------------------------------------------------------
@@ -1919,6 +1921,8 @@ def stitch_entities_hierarchical(
     # top of the heap (popped first, bypass coherence + threshold).
     # 1e9 is far above any realistic ΔC value (∈ [-1, 1] in practice).
     _SPATIAL_OVERLAP_DC = 1e9
+    # Float tolerance for "ΔC has fallen since the pair was pushed".
+    _STALE_TOL = 1e-9
 
     # compute deltaC between current roots
     # Returns (dC, C_union). C_union is the raw post-merge coherence
@@ -2102,6 +2106,14 @@ def stitch_entities_hierarchical(
 
         # recompute deltaC for current clusters (because a,b may have merged)
         dc_now, cu_now = compute_deltaC_roots(ra, rb)
+        # Best-first: if the pair's ΔC has fallen since it was pushed, put
+        # it back under its current ΔC instead of merging it now. Otherwise
+        # a stale score decides the merge while better pairs (e.g. the same
+        # piece with another cell) are still waiting on the heap.
+        if np.isfinite(dc_now) and dc_now < dc - _STALE_TOL:
+            heapq.heappush(heap, _heap_item(dc_now, ra, rb))
+            _LAST_GATE_STATS["reinserted_stale"] += 1
+            continue
         _dc_real = (dc_now if np.isfinite(dc_now)
                     and dc_now < _SPATIAL_OVERLAP_DC * 0.5 else 0.0)
 
