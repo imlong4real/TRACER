@@ -1667,6 +1667,7 @@ def stitch_entities_hierarchical(
         "blocked_cell_guard": 0,         # merges stopped by cell_delta_c_min
         "blocked_cumulative_dc": 0,      # merges stopped by cumulative_delta_c_min
         "requeued_pairs": 0,             # pairs pushed by requeue_neighbours
+        "requeued_band_pairs": 0,        # of those, pushed for the rescue (ΔC in its band)
     })
 
     # ----------------------------------------------------------------
@@ -1966,6 +1967,12 @@ def stitch_entities_hierarchical(
         C_sep = max(Cu - 1.0 / nu, Cv - 1.0 / nv)
         return float(Cunion - (1.0 / n_union) - C_sep), float(Cunion)
 
+    def _in_rescue_band(dc):
+        """ΔC fails the gate but the Mahalanobis rescue could still admit
+        the pair; such pairs go on the heap so the rescue gets to see them."""
+        return (mahalanobis_d_rescue is not None and np.isfinite(dc)
+                and rescue_delta_c_floor < dc < 0.0)
+
     def _pair_passes_gate(dc, c_union, ra, rb):
         """Acceptance gate: ΔC ≥ deltaC_min OR (bypass set and C_union ≥ bypass).
         Spatial bypass already yields dc=sentinel which always passes.
@@ -2059,11 +2066,7 @@ def stitch_entities_hierarchical(
             # ΔC merges happen first; this pair gets revisited at pop
             # time and merged via the spatial-override path.
             heapq.heappush(heap, _heap_item(di, i, j))
-        elif (
-            mahalanobis_d_rescue is not None
-            and np.isfinite(di)
-            and rescue_delta_c_floor < di < 0.0
-        ):
+        elif _in_rescue_band(di):
             # Mahalanobis-rescue candidate: ΔC says reject but ΔC sits
             # in the rescue band. Push at the real (negative) ΔC so
             # the rescue gets a chance at pop time. The pop-time check
@@ -2257,7 +2260,7 @@ def stitch_entities_hierarchical(
                 if not can_merge(rr, rn):
                     continue
                 dtry, ctry = compute_deltaC_roots(rr, rn)
-                if _pair_passes_gate(dtry, ctry, rr, rn):
+                if _pair_passes_gate(dtry, ctry, rr, rn) or _in_rescue_band(dtry):
                     heapq.heappush(heap, _heap_item(dtry, rr, rn))
         else:  # candidate_source == "grid"
             # No explicit boundary expansion needed: in grid mode, the
@@ -2280,10 +2283,15 @@ def stitch_entities_hierarchical(
                     if not can_merge(rr, rn):
                         continue
                     dtry, ctry = compute_deltaC_roots(rr, rn)
-                    # rr has merged, so only gate-passing pairs can still merge.
+                    # Re-push what either branch could still accept: a
+                    # gate-passing pair, or one in the rescue band.
                     if _pair_passes_gate(dtry, ctry, rr, rn):
                         heapq.heappush(heap, _heap_item(dtry, rr, rn))
                         _LAST_GATE_STATS["requeued_pairs"] += 1
+                    elif _in_rescue_band(dtry):
+                        heapq.heappush(heap, _heap_item(dtry, rr, rn))
+                        _LAST_GATE_STATS["requeued_pairs"] += 1
+                        _LAST_GATE_STATS["requeued_band_pairs"] += 1
 
     # ----------------------------------------------------------------
     # Choose stitched label per final root.

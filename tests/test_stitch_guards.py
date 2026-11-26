@@ -187,6 +187,24 @@ def test_requeue_rescores_neighbours_after_a_merge():
     assert _LAST_GATE_STATS["requeued_pairs"] >= 1
 
 
+def test_requeue_keeps_rescue_band_pairs():
+    """After a1 + a2 merge, the group is re-scored against b. Their ΔC
+    (≈ -0.18) fails the 0.03 gate but sits in the rescue band, so the pair
+    goes back on the heap for the rescue."""
+    rng = np.random.default_rng(7)
+    aux, pool_a, pool_b = _build_aux_and_pools(prog_size=10, overlap_frac=0.70, cross=-0.3)
+    df = pd.concat([_gauss_entity("a-1-1", 60, (0.0, 0.0, 0.0), 2.0, pool_a, rng),
+                    _gauss_entity("a-2-1", 60, (1.0, 0.0, 0.0), 2.0, pool_a, rng),
+                    _gauss_entity("b-1-1", 60, (0.5, 0.0, 0.0), 2.0, pool_b, rng)],
+                   ignore_index=True)
+    rescue = dict(deltaC_min=0.03, requeue_neighbours=True,
+                  mahalanobis_d_rescue=1.0, rescue_delta_c_floor=-0.5)
+    assert _n(df, aux, **rescue) == 1
+    assert _LAST_GATE_STATS["requeued_band_pairs"] >= 1
+    _n(df, aux, **{**rescue, "mahalanobis_d_rescue": None})
+    assert _LAST_GATE_STATS["requeued_band_pairs"] == 0      # no rescue, no band
+
+
 def test_requeue_is_grid_only():
     rng = np.random.default_rng(5)
     aux, pool_a, pool_b = _build_aux_and_pools(prog_size=10, overlap_frac=0.70, cross=-0.3)
