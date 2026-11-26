@@ -2120,18 +2120,15 @@ def stitch_entities_hierarchical(
             stitch_block = "blocked_cumulative_dc"
 
         # MAHALANOBIS RESCUE, tried only when Stitch rejects the pair: two
-        # pre-stitch entities whose tx clouds are enmeshed
-        # (D <= mahalanobis_d_rescue), at a coherence cost above
-        # rescue_delta_c_floor. Neither Stitch guard applies: the rescue is
-        # for cells whose programs are anti-correlated on the panel (e.g.
-        # EMT), so its ΔC is negative by construction. Once a group has
-        # merged, its tx cloud spans several pieces and D no longer says
-        # "one body", so both sides must be unmerged. Not charged to the
-        # cumulative budget.
+        # entities whose tx clouds are enmeshed (D <= mahalanobis_d_rescue),
+        # at a coherence cost above rescue_delta_c_floor. Neither Stitch
+        # guard applies: the rescue is for cells whose programs are
+        # anti-correlated on the panel (e.g. EMT), or whose genes have no
+        # panel partners in the host, so its ΔC is negative by
+        # construction. Not charged to the cumulative budget.
         maha_rescued = False
         if stitch_block is not None:
             if (mahalanobis_d_rescue is not None
-                    and merger_depth[ra] == 0 and merger_depth[rb] == 0
                     and np.isfinite(dc_now)
                     and rescue_delta_c_floor < dc_now < 0.0):
                 _LAST_GATE_STATS["mahalanobis_rescue_checks"] += 1

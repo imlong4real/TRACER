@@ -639,8 +639,9 @@ class StitchConfig:
     # accept path adequately; geometry's useful contribution is the
     # rescue, not a veto.
     mahalanobis_d_rescue: float | None = 1.0
-    # 2026-11-24: SEG floor -0.2 -> -0.5. With deltaC_min -0.3 every pair
-    # above -0.3 already passes, so the rescue only acts in (floor, -0.3).
+    # 2026-11-24: SEG floor -0.2 -> -0.5. The rescue is tried whenever
+    # Stitch rejects a pair: below deltaC_min, or above it but blocked by
+    # cell_delta_c_min or the cumulative budget.
     # NOSEG preset keeps -0.2 (its deltaC_min is 0.03).
     rescue_delta_c_floor: float = -0.5
 

@@ -141,19 +141,19 @@ def test_rescue_is_tried_when_the_cell_guard_rejects():
     assert _LAST_GATE_STATS["blocked_cell_guard"] == 0
 
 
-def test_rescue_only_between_unmerged_entities():
-    """The rescue joins two pre-stitch entities, never a group that has
-    already merged. a1 + a2 (same program) merge through the gate; b sits
-    on them with ΔC ≈ -0.18, which only the rescue could admit."""
+def test_rescue_joins_an_already_merged_group():
+    """A cell's own fragments merge through the gate first; a piece that
+    sits on the merged group (ΔC ≈ -0.18, below the gate) is still rescued.
+    a1 + a2 share a program; b is the enmeshed piece only the rescue admits."""
     rng = np.random.default_rng(7)
     aux, pool_a, pool_b = _build_aux_and_pools(prog_size=10, overlap_frac=0.70, cross=-0.3)
     a1 = _gauss_entity("a-1-1", 60, (0.0, 0.0, 0.0), 2.0, pool_a, rng)
-    b = _gauss_entity("b-1-1", 60, (0.5, 0.0, 0.0), 2.0, pool_b, rng)
-    rescue = dict(deltaC_min=0.03, mahalanobis_d_rescue=1.0, rescue_delta_c_floor=-0.5)
-    assert _n(pd.concat([a1, b], ignore_index=True), aux, **rescue) == 1     # depth 0: rescued
     a2 = _gauss_entity("a-2-1", 60, (1.0, 0.0, 0.0), 2.0, pool_a, rng)
-    assert _n(pd.concat([a1, a2, b], ignore_index=True), aux, **rescue) == 2  # a1+a2 merge first
-    assert _LAST_GATE_STATS["merges_via_maha"] == 0
+    b = _gauss_entity("b-1-1", 60, (0.5, 0.0, 0.0), 2.0, pool_b, rng)
+    df = pd.concat([a1, a2, b], ignore_index=True)
+    assert _n(df, aux, deltaC_min=0.03) == 2                    # no rescue: a1+a2, b apart
+    assert _n(df, aux, deltaC_min=0.03, mahalanobis_d_rescue=1.0, rescue_delta_c_floor=-0.5) == 1
+    assert _LAST_GATE_STATS["merges_via_maha"] == 1
 
 
 def test_rescued_merge_still_needs_merged_c():
