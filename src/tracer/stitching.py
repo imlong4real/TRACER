@@ -709,9 +709,12 @@ def _maha_d(ca: np.ndarray, cb: np.ndarray) -> float:
 
     Axes with no spread in either cloud are dropped first (e.g. z on
     Visium HD, where every bin sits at z = 0); otherwise Σ_pooled is
-    singular and D is never defined. Returns NaN when n < 2 on either
-    side, when no axis varies, or when Σ_pooled is ill-conditioned
-    (callers treat NaN as "no rescue").
+    singular and D is never defined. A dropped axis on which the two
+    clouds sit at different values (e.g. two single-plane entities on
+    different z planes, MERFISH / CosMx) is a real separation with zero
+    spread, so D = inf. Returns NaN when n < 2 on either side, when no
+    axis varies, or when Σ_pooled is ill-conditioned (callers treat NaN
+    and inf as "no rescue").
     """
     if ca is None or cb is None or ca.size == 0 or cb.size == 0:
         return float("nan")
@@ -720,6 +723,8 @@ def _maha_d(ca: np.ndarray, cb: np.ndarray) -> float:
     if n_a < 2 or n_b < 2:
         return float("nan")
     keep = (np.ptp(ca, axis=0) > 0) | (np.ptp(cb, axis=0) > 0)
+    if np.any(ca[0, ~keep] != cb[0, ~keep]):
+        return float("inf")
     if not keep.any():
         return float("nan")
     ca = ca[:, keep]
@@ -962,8 +967,8 @@ def stitch_entities_hierarchical(
     # being embedded INSIDE the cell (the contamination case).
     spatial_gate_flipped: bool = False,
     # Optional Mahalanobis-D RESCUE on borderline-ΔC pairs. When set,
-    # the loop OVERRIDES a ΔC reject when
-    #     rescue_delta_c_floor < ΔC < 0    AND    D ≤ mahalanobis_d_rescue
+    # the loop OVERRIDES a Stitch reject (ΔC gate, cell guard or budget) when
+    #     ΔC > rescue_delta_c_floor    AND    D ≤ mahalanobis_d_rescue
     # where D = sqrt((μ_A − μ_B)^T Σ_pooled^-1 (μ_A − μ_B)) over the
     # two entities' tx coords. Singular Σ / n<2 cases gracefully no-op
     # (no rescue). None = off (default). Requires `entity_tx_coords`
@@ -2124,7 +2129,10 @@ def stitch_entities_hierarchical(
 
         # MAHALANOBIS RESCUE, tried only when Stitch rejects the pair: two
         # entities whose tx clouds are enmeshed (D <= mahalanobis_d_rescue),
-        # at a coherence cost above rescue_delta_c_floor. Neither Stitch
+        # at a coherence cost above rescue_delta_c_floor. No upper bound on
+        # ΔC: a pair Stitch blocks at ΔC >= 0 (cell guard, budget) is
+        # rescued like one at ΔC < 0, so at fixed D acceptance never gets
+        # stricter as ΔC rises. Neither Stitch
         # guard applies: the rescue is for cells whose programs are
         # anti-correlated on the panel (e.g. EMT), or whose genes have no
         # panel partners in the host, so its ΔC is negative by
@@ -2133,7 +2141,7 @@ def stitch_entities_hierarchical(
         if stitch_block is not None:
             if (mahalanobis_d_rescue is not None
                     and np.isfinite(dc_now)
-                    and rescue_delta_c_floor < dc_now < 0.0):
+                    and dc_now > rescue_delta_c_floor):
                 _LAST_GATE_STATS["mahalanobis_rescue_checks"] += 1
                 d = _mahalanobis_distance(ra, rb)
                 if np.isfinite(d) and d <= float(mahalanobis_d_rescue):

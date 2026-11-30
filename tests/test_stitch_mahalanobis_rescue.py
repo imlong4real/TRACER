@@ -192,7 +192,10 @@ def test_emt_concentric_rescue_fires():
 
 # ---------------------------------------------------------------------
 # Engulfment proxy — strongly-negative ΔC, low D.
-# Default floor (-0.2) protects → no rescue.
+# The -0.2 floor (pre-2026-11-24 default; still the NOSEG preset) protects
+# this ΔC ≈ -0.43 pair → no rescue. The current -0.5 default does NOT:
+# see test_engulfment_doublet_protected_by_default_floor for a pair that
+# the default does keep apart.
 # Permissive floor (-1.0) would rescue — confirms the floor is what
 # protects, not some other mechanism.
 # ---------------------------------------------------------------------
@@ -221,7 +224,7 @@ def test_engulfment_doublet_protected_by_floor():
         mahalanobis_d_rescue=1.0,
     )
 
-    # Default floor (-0.2) → ΔC ≈ -0.4 below floor → no rescue.
+    # -0.2 floor → ΔC ≈ -0.4 below floor → no rescue.
     df_floor, _ = apply_stitching_to_transcripts_memory_efficient(
         df.copy(), aux=aux,
         rescue_delta_c_floor=-0.2,
@@ -246,6 +249,73 @@ def test_engulfment_doublet_protected_by_floor():
         f"low-D pair; got n_ent={n_loose}, stats={dict(_LAST_GATE_STATS)}"
     )
     assert _LAST_GATE_STATS.get("mahalanobis_rescues", 0) >= 1
+
+
+def _concentric_pair(overlap, cross, seed=1, a_etype="partial"):
+    rng = np.random.default_rng(seed)
+    aux, pool_A, pool_B = _build_aux_and_pools(prog_size=10, overlap_frac=overlap, cross=cross)
+    a = _gauss_entity("a-1-1", 60, (0.0, 0.0, 0.0), 2.0, pool_A, rng)
+    b = _gauss_entity("b-1-1", 60, (0.3, 0.0, 0.0), 2.0, pool_B, rng)
+    a["_etype"] = a_etype
+    return aux, pd.concat([a, b], ignore_index=True)
+
+
+_RESCUE_KW = dict(candidate_source="grid", G=2.0, G_z=2.0, z_neighbor_depth=1,
+                  dist_threshold=10.0, deltaC_min=0.03, max_merger_depth=None,
+                  c_union_bypass=None, show_progress=False, mahalanobis_d_rescue=1.0)
+
+
+def test_engulfment_doublet_protected_by_default_floor():
+    """At the shipped floor (StitchConfig default), a concentric pair whose
+    composition conflict is below the floor stays split, and only the
+    floor keeps it apart (a permissive floor merges it)."""
+    floor = StitchConfig().rescue_delta_c_floor
+    aux, df = _concentric_pair(overlap=0.3, cross=-0.6)
+    out, _ = apply_stitching_to_transcripts_memory_efficient(
+        df.copy(), aux=aux, rescue_delta_c_floor=floor, **_RESCUE_KW)
+    assert out["tracer_id"].astype(str).nunique() == 2
+    assert _LAST_GATE_STATS.get("mahalanobis_rescues", 0) == 0
+    out, _ = apply_stitching_to_transcripts_memory_efficient(
+        df.copy(), aux=aux, rescue_delta_c_floor=-1.0, **_RESCUE_KW)
+    assert out["tracer_id"].astype(str).nunique() == 1
+
+
+@pytest.mark.parametrize("overlap,cross", [(0.70, -0.3),    # ΔC ≈ -0.18
+                                           (0.95, 0.30)])   # ΔC ≈ +0.05
+def test_rescue_monotone_in_delta_c(overlap, cross):
+    """Same geometry (concentric, D low), whole cell on one side, and a cell
+    guard (0.1) that blocks both pairs. The rescue admits both: a pair with
+    weaker composition conflict is never rejected where a stronger one
+    merges."""
+    aux, df = _concentric_pair(overlap, cross, a_etype="cell")
+    out, _ = apply_stitching_to_transcripts_memory_efficient(
+        df.copy(), aux=aux, rescue_delta_c_floor=-0.5, cell_delta_c_min=0.1, **_RESCUE_KW)
+    assert out["tracer_id"].astype(str).nunique() == 1
+    assert _LAST_GATE_STATS["merges_via_maha"] == 1
+
+
+def test_maha_d_separate_z_planes_is_infinite():
+    """Two single-plane clouds on different z planes (MERFISH / CosMx): the
+    z gap is a real separation with zero spread, so D is inf, not the xy D."""
+    from tracer.stitching import _maha_d
+    rng = np.random.default_rng(0)
+    xy_a, xy_b = rng.normal(0, 1, (40, 2)), rng.normal(0.2, 1, (40, 2))
+    a = np.column_stack([xy_a, np.full(40, 1.5)])
+    b = np.column_stack([xy_b, np.full(40, 3.0)])
+    assert _maha_d(a, b) == float("inf")
+    b_same = np.column_stack([xy_b, np.full(40, 1.5)])
+    assert _maha_d(a, b_same) == pytest.approx(_maha_d(xy_a, xy_b))
+
+
+def test_rescue_off_across_z_planes():
+    """Concentric in xy, each entity on its own z plane: no rescue."""
+    aux, df = _concentric_pair(overlap=0.70, cross=-0.3)
+    df["z"] = np.where(df["tracer_id"] == "a-1-1", 1.5, 3.0)
+    apply_stitching_to_transcripts_memory_efficient(
+        df.copy(), aux=aux, rescue_delta_c_floor=-0.5,
+        **{**_RESCUE_KW, "G_z": 5.0})
+    assert _LAST_GATE_STATS["mahalanobis_rescue_checks"] >= 1   # rescue was tried
+    assert _LAST_GATE_STATS.get("mahalanobis_rescues", 0) == 0
 
 
 # ---------------------------------------------------------------------

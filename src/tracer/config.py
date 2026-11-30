@@ -618,8 +618,9 @@ class StitchConfig:
 
     # Mahalanobis-D RESCUE on borderline-ΔC pairs.
     # When `mahalanobis_d_rescue` is set (recommended ~1.0), the loop
-    # OVERRIDES a ΔC reject for candidate pairs whose:
-    #     rescue_delta_c_floor < ΔC < 0    AND    D ≤ mahalanobis_d_rescue
+    # OVERRIDES a Stitch reject (ΔC gate, cell guard or budget) for
+    # candidate pairs whose:
+    #     ΔC > rescue_delta_c_floor    AND    D ≤ mahalanobis_d_rescue
     # i.e. when composition borderline-rejects AND the two tx clouds
     # are geometrically enmeshed (low Mahalanobis D relative to the
     # pooled covariance structure). Recovers EMT-like cells where the
