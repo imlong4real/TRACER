@@ -71,6 +71,11 @@ admit_independent = false
 # Comment the line below (or set to "off" via code) to disable.
 maha_remerge_d = 1.0
 maha_remerge_delta_c_floor = -0.2
+# Without z (Visium HD) the test becomes D − ΔC ≤ this; comment out to
+# switch the remerge off on such inputs.
+maha_remerge_2d_score_max = 0.66
+# "d_minus_dc": ΔC < 0 and D − ΔC ≤ maha_remerge_d; "d": floor < ΔC < 0, D ≤ it
+maha_remerge_score = "d_minus_dc"
 
 
 # ---------------------------------------------------------------------
@@ -200,7 +205,7 @@ rank_policy = "witness"
 # Minimum (capped) witness count required to admit an orphan tx.
 witness_min_admit = 3
 # Per-entity hard cap on witness contribution.
-witness_cap = 3
+witness_cap = 10000   # effectively uncapped
 # Small-component damper: an entity contributes at most
 # ceil(entity_size / witness_small_component_cap_divisor) witnesses.
 witness_small_component_cap_divisor = 2
@@ -306,8 +311,9 @@ merged_c_min = 0.0
 # a merge involving a whole cell needs ΔC >= this ("defends against
 # catastrophes": stricter than deltaC_min for cells)
 cell_delta_c_min = -0.1
-# ΔC summed over a group's whole merge tree must stay >= this
-cumulative_delta_c_min = -0.3
+# realized coherence drop: C(union) minus the tx-weighted mean Stitch-entry
+# C of all its constituents must stay >= this (Mahalanobis merges count)
+cumulative_delta_c_min = -0.6
 # re-score a new group against its neighbours after each merge
 requeue_neighbours = true
 
@@ -321,9 +327,10 @@ c_union_bypass = 0.9
 # consolidation rather than cross-compartment bridging.
 c_union_bypass_max_n_tx = 50
 
-# Post-acceptance merger-tree depth cap. Blocks chain-style growth.
+# Post-acceptance merger-tree depth cap: a nominal safety limit on chain-style
+# growth, set high enough that the coherence gates normally bind first.
 # Set to null to disable.
-max_merger_depth = 5
+max_merger_depth = 50
 
 # Spatial gate — candidate pair enumeration.
 candidate_source = "grid"
@@ -353,8 +360,8 @@ min_local_tx_per_entity = 3
 # covariance structure). Recovers EMT-like cells where the panel's
 # epi/mes anti-correlation makes ΔC reject a legitimate single-cell
 # merge. The ΔC floor bounds how strongly composition may reject before
-# geometry can override it. A rescued merge skips cell_delta_c_min and is
-# not charged to cumulative_delta_c_min (merged_c_min still applies). The
+# geometry can override it. A rescued merge skips cell_delta_c_min
+# (merged_c_min and cumulative_delta_c_min still apply). The
 # engulfment doublet jikammne (ΔC = -0.49, D ≈ 0.5) was kept split by the
 # old -0.2 floor and falls inside the -0.5 band.
 #
@@ -367,10 +374,19 @@ min_local_tx_per_entity = 3
 # cell-consolidations that ΔC alone misses). Comment out the line
 # below (or set to "off" via code) to disable.
 mahalanobis_d_rescue = 1.0
+# Without z (Visium HD) the xy-only D is never larger than the 3D D, so the
+# rescue uses D − ΔC ≤ this instead; comment out to switch it off there.
+mahalanobis_2d_score_max = 0.66
 # 2026-11-24: SEG floor -0.2 -> -0.5. The rescue is tried whenever Stitch
 # rejects a pair: below deltaC_min, or above it but blocked by
-# cell_delta_c_min or the cumulative budget.
+# cell_delta_c_min.
 rescue_delta_c_floor = -0.5
+# see StitchConfig for these five
+mahalanobis_score = "d_minus_dc"
+mahalanobis_first_pass = true
+delta_c_reference = "tx_weighted"
+merge_order = "witness_frac"
+witness_frac_min = 0.2   # 0 = off
 
 
 # ---------------------------------------------------------------------

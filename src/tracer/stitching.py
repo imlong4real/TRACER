@@ -583,6 +583,9 @@ def deltaC(
     threshold: float = 0.05,
     penalize_simplicity: bool = True,
     metric: str = "npmi",
+    reference: str = "max",
+    w_u: float | None = None,
+    w_v: float | None = None,
 ) -> float:
     """Unified ΔC across coherence modes.
 
@@ -596,6 +599,9 @@ def deltaC(
     over the simpler-to-explain split.
 
     ``metric`` is forwarded to :func:`coherence`; see its docstring.
+
+    ``reference="tx_weighted"``: the split's C is the two sides' mean
+    weighted by ``w_u``/``w_v`` (tx counts; gene counts if not given).
     """
     C_u, _, _ = coherence(genes_u, npmi_mat, mode=mode, threshold=threshold, metric=metric)
     C_v, _, _ = coherence(genes_v, npmi_mat, mode=mode, threshold=threshold, metric=metric)
@@ -608,8 +614,19 @@ def deltaC(
     nu = max(int(genes_u.size), 1)
     nv = max(int(genes_v.size), 1)
     n_union = nu + nv
-    C_sep = max(C_u - 1.0 / nu, C_v - 1.0 / nv)
+    C_sep = _c_sep(C_u, C_v, nu, nv, reference,
+                   float(w_u) if w_u is not None else float(nu),
+                   float(w_v) if w_v is not None else float(nv))
     return float(C_union - (1.0 / n_union) - C_sep)
+
+
+def _c_sep(c_u: float, c_v: float, nu: int, nv: int, reference: str,
+           w_u: float, w_v: float) -> float:
+    """Coherence of the split (each side's C adjusted by -1/n genes): the
+    max of the two sides, or their mean weighted by w (tx counts)."""
+    if reference == "tx_weighted" and w_u + w_v > 0:
+        return (w_u * (c_u - 1.0 / nu) + w_v * (c_v - 1.0 / nv)) / (w_u + w_v)
+    return max(c_u - 1.0 / nu, c_v - 1.0 / nv)
 
 
 def compute_housekeeping_mask(
@@ -702,17 +719,34 @@ _LAST_GATE_STATS: dict[str, int] = {}
 _LAST_STITCH_PHASE_TIMINGS: dict[str, float] = {}
 
 
+def _z_measured(z: np.ndarray | None) -> bool:
+    """True when the input carries a real z axis: finite values with spread.
+
+    The Mahalanobis rescue reads "the two tx clouds share one volume" as
+    evidence for one cell. That needs z. With z collapsed (Visium HD bins
+    all at z = 0, or coordinates passed as x, y only), two cells stacked in
+    the section thickness give the same xy clouds as one cell with two
+    programs, so D carries no evidence either way and the rescue is off.
+    """
+    if z is None:
+        return False
+    z = np.asarray(z, dtype=np.float64).ravel()
+    z = z[np.isfinite(z)]
+    return z.size > 1 and float(z.max() - z.min()) > 0.0
+
+
 def _maha_d(ca: np.ndarray, cb: np.ndarray) -> float:
     """Mahalanobis D between two tx clouds:
     D = sqrt((μ_A − μ_B)^T Σ_pooled^-1 (μ_A − μ_B)),
     Σ_pooled = ((n_A − 1)·Cov_A + (n_B − 1)·Cov_B) / (n_A + n_B − 2).
 
-    Axes with no spread in either cloud are dropped first (e.g. z on
-    Visium HD, where every bin sits at z = 0); otherwise Σ_pooled is
-    singular and D is never defined. A dropped axis on which the two
-    clouds sit at different values (e.g. two single-plane entities on
-    different z planes, MERFISH / CosMx) is a real separation with zero
-    spread, so D = inf. Returns NaN when n < 2 on either side, when no
+    Axes with no spread in either cloud are dropped first (e.g. two
+    single-plane entities inside a 3D section); otherwise Σ_pooled is
+    singular and D is never defined. Callers must not use D as evidence
+    when the input has no z at all (see `_z_measured`). A dropped axis on
+    which the two clouds sit at different values (e.g. two single-plane
+    entities on different z planes, MERFISH / CosMx) is a real separation
+    with zero spread, so D = inf. Returns NaN when n < 2 on either side, when no
     axis varies, or when Σ_pooled is ill-conditioned (callers treat NaN
     and inf as "no rescue").
     """
@@ -968,7 +1002,7 @@ def stitch_entities_hierarchical(
     # being embedded INSIDE the cell (the contamination case).
     spatial_gate_flipped: bool = False,
     # Optional Mahalanobis-D RESCUE on borderline-ΔC pairs. When set,
-    # the loop OVERRIDES a Stitch reject (ΔC gate, cell guard or budget) when
+    # the loop OVERRIDES a Stitch reject (ΔC gate or cell guard) when
     #     ΔC > rescue_delta_c_floor    AND    D ≤ mahalanobis_d_rescue
     # where D = sqrt((μ_A − μ_B)^T Σ_pooled^-1 (μ_A − μ_B)) over the
     # two entities' tx coords. Singular Σ / n<2 cases gracefully no-op
@@ -976,13 +1010,19 @@ def stitch_entities_hierarchical(
     # (or the function will silently disable). See module docstring.
     mahalanobis_d_rescue: float | None = None,
     rescue_delta_c_floor: float = -0.2,
+    # Rule used instead when the input has no z (Visium HD, use_3d=False):
+    #     ΔC > rescue_delta_c_floor    AND    D − ΔC ≤ mahalanobis_2d_score_max
+    # None = the rescue switches off without z.
+    mahalanobis_2d_score_max: float | None = None,
     # Merge-time guards, checked on every pop that would otherwise merge
     # (after the ΔC / bypass / Mahalanobis decision). None or -inf = off.
     #   merged_c_min           C(union) must be >= this.
     #   cell_delta_c_min       if either side contains a whole cell, ΔC
     #                          must be >= this (stricter than deltaC_min).
-    #   cumulative_delta_c_min the ΔC summed over the merged group's whole
-    #                          merge tree must stay >= this.
+    #   cumulative_delta_c_min realized coherence drop: C(union) minus the
+    #                          tx-weighted mean Stitch-entry C of every
+    #                          entity in the union must stay >= this. Counts
+    #                          Mahalanobis-rescued merges too.
     merged_c_min: float | None = None,
     cell_delta_c_min: float | None = None,
     cumulative_delta_c_min: float | None = None,
@@ -991,6 +1031,13 @@ def stitch_entities_hierarchical(
     # (or sit in the Mahalanobis rescue band). Without it a pair that
     # failed at heap-init is never revisited, even after one side grows.
     requeue_neighbours: bool = False,
+    # See StitchConfig. The witness options need grid candidates with
+    # min_local_tx_per_entity > 0.
+    mahalanobis_score: str = "d",
+    mahalanobis_first_pass: bool = False,
+    delta_c_reference: str = "max",
+    merge_order: str = "delta_c",
+    witness_frac_min: float | None = None,
 ):
     """Hierarchical entity stitching driven by ΔC.
 
@@ -1611,13 +1658,17 @@ def stitch_entities_hierarchical(
     # mode that produces multi-cell stromal-compartment blobs).
     merger_depth = np.zeros(N, dtype=np.int32)
 
-    # Per-root ΔC summed over the root's merge tree (cumulative_delta_c_min).
+    # Realized-drop floor (cumulative_delta_c_min): per root, the sums of
+    # entry C × n_tx and of n_tx over its constituents, so the reference C
+    # is their ratio. NaN until first read; an unmerged root's C is its
+    # entry C.
     def _on(x):
         return x is not None and np.isfinite(x)
     _merged_c_on = _on(merged_c_min)
     _cell_guard_on = _on(cell_delta_c_min)
     _cum_on = _on(cumulative_delta_c_min)
-    cum_dc = np.zeros(N, dtype=np.float64)
+    ref_cn = np.full(N, np.nan)
+    ref_n = np.full(N, np.nan)
 
     # For label preference
     # store lists of member entity_ids by type at roots (kept as python sets for simplicity)
@@ -1667,6 +1718,8 @@ def stitch_entities_hierarchical(
         "merges_via_bypass": 0,   # actual unions that fired through bypass
         "merges_total": 0,        # all unions
         "mahalanobis_rescue_checks": 0,  # ΔC-borderline pairs evaluated for rescue
+        "mahalanobis_off_no_z": 0,       # 1 = rescue switched off: input has no z
+        "mahalanobis_2d_rule": 0,        # 1 = no z: rescue uses D − ΔC ≤ 2D max
         "mahalanobis_rescues": 0,        # actual ΔC rejects overridden by Maha rescue
         "merges_via_maha": 0,            # rescues that merged
         "blocked_merged_c": 0,           # merges stopped by merged_c_min
@@ -1675,6 +1728,10 @@ def stitch_entities_hierarchical(
         "requeued_pairs": 0,             # pairs pushed by requeue_neighbours
         "requeued_band_pairs": 0,        # of those, pushed for the rescue (ΔC in its band)
         "reinserted_stale": 0,           # popped pairs whose ΔC had fallen, put back on the heap
+        "maha_pass_init_pairs": 0,       # mahalanobis_first_pass: pairs passing the test at start
+        "maha_pass_merges": 0,           # mahalanobis_first_pass: merges made by that pass
+        "stitch_pass_init_pairs": 0,     # mahalanobis_first_pass: gate-passing pairs when Stitch starts
+        "blocked_witness_frac": 0,       # merges stopped by witness_frac_min
     })
 
     # ----------------------------------------------------------------
@@ -1745,6 +1802,35 @@ def stitch_entities_hierarchical(
                 ]
             except Exception:
                 mahalanobis_d_rescue = None  # graceful no-op
+
+    # No z (see `_z_measured`): Visium HD, or use_3d=False. D is then an xy
+    # projection, never larger than the 3D D, so the 3D cut would also
+    # accept pieces stacked in z. Use the stricter D − ΔC ≤ 2D max, or
+    # switch the rescue off when that is unset.
+    _maha_2d = False
+    if mahalanobis_d_rescue is not None:
+        _z_all = None
+        if root_tx_coords is not None:
+            _zs = [c[:, 2] for c in root_tx_coords
+                   if c.ndim == 2 and c.shape[1] >= 3 and c.shape[0] > 0]
+            _z_all = np.concatenate(_zs) if _zs else None
+        if not _z_measured(_z_all) and mahalanobis_2d_score_max is not None:
+            _maha_2d = True
+            _LAST_GATE_STATS["mahalanobis_2d_rule"] = 1
+        elif not _z_measured(_z_all):
+            mahalanobis_d_rescue = None
+            _LAST_GATE_STATS["mahalanobis_off_no_z"] = 1
+            warnings.warn(
+                "Stitch: Mahalanobis rescue off; the input has no z axis, so "
+                "overlapping tx clouds cannot tell one cell from two stacked cells.",
+                stacklevel=2,
+            )
+    # Mahalanobis test, shared by the first pass and the rescue branch.
+    _maha_sum = _maha_2d or mahalanobis_score == "d_minus_dc"
+    _maha_thr = (float(mahalanobis_2d_score_max) if _maha_2d
+                 else float(mahalanobis_d_rescue) if mahalanobis_d_rescue is not None else None)
+    _maha_dc_lo = -1.0 if mahalanobis_score == "d_minus_dc" else rescue_delta_c_floor
+    _no_rescue = [False]   # set once the first pass hands over to Stitch
 
     def _mahalanobis_distance(ra: int, rb: int) -> float:
         """Mahalanobis D between the two roots' tx clouds (see `_maha_d`)."""
@@ -1958,7 +2044,8 @@ def stitch_entities_hierarchical(
             nu = max(int(root_genes[ra].size), 1)
             nv = max(int(root_genes[rb].size), 1)
             n_union = nu + nv
-            C_sep = max(Cu - 1.0 / nu, Cv - 1.0 / nv)
+            C_sep = _c_sep(Cu, Cv, nu, nv, delta_c_reference,
+                           float(root_n_tx[ra]), float(root_n_tx[rb]))
             return float(Cunion - (1.0 / n_union) - C_sep), float(Cunion)
 
         # Eager path (default): compute C(union) directly via coherence.
@@ -1973,14 +2060,15 @@ def stitch_entities_hierarchical(
         nu = max(int(root_genes[ra].size), 1)
         nv = max(int(root_genes[rb].size), 1)
         n_union = nu + nv
-        C_sep = max(Cu - 1.0 / nu, Cv - 1.0 / nv)
+        C_sep = _c_sep(Cu, Cv, nu, nv, delta_c_reference,
+                       float(root_n_tx[ra]), float(root_n_tx[rb]))
         return float(Cunion - (1.0 / n_union) - C_sep), float(Cunion)
 
     def _in_rescue_band(dc):
         """ΔC fails the gate but the Mahalanobis rescue could still admit
         the pair; such pairs go on the heap so the rescue gets to see them."""
-        return (mahalanobis_d_rescue is not None and np.isfinite(dc)
-                and rescue_delta_c_floor < dc < 0.0)
+        return (mahalanobis_d_rescue is not None and not _no_rescue[0]
+                and np.isfinite(dc) and _maha_dc_lo < dc < 0.0)
 
     def _pair_passes_gate(dc, c_union, ra, rb):
         """Acceptance gate: ΔC ≥ deltaC_min OR (bypass set and C_union ≥ bypass).
@@ -2006,8 +2094,43 @@ def stitch_entities_hierarchical(
                 return True
         return False
 
-    # max-heap of candidate edges by deltaC (lazy updates)
+    # Witness counts (merge_order / witness_frac_min): per original pair, the
+    # smaller side's tx in the bins where they touch; summed as groups merge.
+    _wit_on = merge_order == "witness_frac" or witness_frac_min is not None
+    _wmap: dict[int, dict[int, int]] = {}
+    if _wit_on:
+        _pl = pair_n_lo if candidate_source == "grid" else {}
+        _ph = pair_n_hi if candidate_source == "grid" else {}
+        if not _pl:
+            warnings.warn(
+                "Stitch: merge_order='witness_frac' / witness_frac_min need grid "
+                "candidates with min_local_tx_per_entity > 0; both are off.",
+                stacklevel=2,
+            )
+            _wit_on = False
+            merge_order, witness_frac_min = "delta_c", None
+        for (_i, _j) in (edges if _wit_on else ()):
+            _w = min(int(_pl.get((_i, _j), _pl.get((_j, _i), 0))),
+                     int(_ph.get((_i, _j), _ph.get((_j, _i), 0))))
+            _wmap.setdefault(int(_i), {})[int(_j)] = _w
+            _wmap.setdefault(int(_j), {})[int(_i)] = _w
+
+    def _witness_frac(ra_, rb_):
+        w_ = sum(v for k, v in _wmap.get(ra_, {}).items() if dsu.find(k) == rb_)
+        n_ = max(min(int(root_n_tx[ra_]), int(root_n_tx[rb_])), 1)
+        return min(w_ / n_, 1.0)
+
+    _key_on = [merge_order == "witness_frac"]   # off during the first pass
+
+    def _key(dc, a, b):
+        """Stitch heap key: ΔC, or witness fraction + ΔC."""
+        if _key_on[0] and np.isfinite(dc):
+            return _witness_frac(dsu.find(a), dsu.find(b)) + dc
+        return dc
+
+    # max-heap of candidate edges by key (lazy updates)
     def _heap_item(dc, a, b):
+        dc = _key(dc, a, b)
         # Deterministic tie-breaking: enforce ordered endpoints
         if a > b:
             a, b = b, a
@@ -2093,8 +2216,81 @@ def stitch_entities_hierarchical(
             root_nbrs.setdefault(int(_j), set()).add(int(_i))
 
     _phase("heap_init")
+
+    def _maha_score(ra_, rb_, dd=None):
+        """The pair's Mahalanobis score (D, or D − ΔC) if it passes the
+        test, else NaN. Used by the first pass and the rescue branch."""
+        if dd is None:
+            dd, _cc = compute_deltaC_roots(ra_, rb_)
+        if not (np.isfinite(dd) and dd > _maha_dc_lo):
+            return float("nan")
+        d_ = _mahalanobis_distance(ra_, rb_)
+        if not np.isfinite(d_):
+            return float("nan")
+        sc_ = d_ - dd if _maha_sum else d_
+        return sc_ if sc_ <= _maha_thr else float("nan")
+
+    def _root_pairs():
+        """Current root pairs over the original candidate edges."""
+        seen_ = set()
+        for (i_, j_) in edges:
+            ri_, rj_ = dsu.find(int(i_)), dsu.find(int(j_))
+            if ri_ == rj_:
+                continue
+            key_ = (ri_, rj_) if ri_ < rj_ else (rj_, ri_)
+            if key_ in seen_:
+                continue
+            seen_.add(key_)
+            if can_merge(ri_, rj_):
+                yield key_
+
+    def _repush(rr_, rn_):
+        """After a merge, re-push a neighbour pair the current pass could
+        still accept. Returns "maha", "gate", "band" or None."""
+        if _pass == "maha":
+            sc_ = _maha_score(rr_, rn_)
+            if not np.isfinite(sc_):
+                return None
+            heapq.heappush(heap, _heap_item(-sc_, rr_, rn_))
+            return "maha"
+        dtry, ctry = compute_deltaC_roots(rr_, rn_)
+        kind = ("gate" if _pair_passes_gate(dtry, ctry, rr_, rn_)
+                else "band" if _in_rescue_band(dtry) else None)
+        if kind:
+            heapq.heappush(heap, _heap_item(dtry, rr_, rn_))
+        return kind
+
+    # mahalanobis_first_pass: pass 1 merges every pair passing the
+    # Mahalanobis test, smallest score first; pass 2 is Stitch on the
+    # result with the rescue branch off.
+    _pass = "stitch"
+    if (mahalanobis_first_pass and mahalanobis_d_rescue is not None
+            and root_tx_coords is not None):
+        _pass = "maha"
+        _key_on[0] = False
+        heap = []
+        for (ri_, rj_) in _root_pairs():
+            sc_ = _maha_score(ri_, rj_)
+            if np.isfinite(sc_):
+                heapq.heappush(heap, _heap_item(-sc_, ri_, rj_))
+        _LAST_GATE_STATS["maha_pass_init_pairs"] = len(heap)
+
     # greedy merging
-    while heap:
+    while True:
+        if not heap:
+            if _pass != "maha":
+                break
+            # Hand over to Stitch: rescue off, heap rebuilt from the
+            # gate-passing root pairs.
+            _pass = "stitch"
+            _no_rescue[0] = True
+            _key_on[0] = merge_order == "witness_frac"
+            for (ri_, rj_) in _root_pairs():
+                dtry_, ctry_ = compute_deltaC_roots(ri_, rj_)
+                if _pair_passes_gate(dtry_, ctry_, ri_, rj_):
+                    heapq.heappush(heap, _heap_item(dtry_, ri_, rj_))
+            _LAST_GATE_STATS["stitch_pass_init_pairs"] = len(heap)
+            continue
         neg_dc, a, b = heapq.heappop(heap)
         dc = -neg_dc
 
@@ -2106,80 +2302,107 @@ def stitch_entities_hierarchical(
 
         # recompute deltaC for current clusters (because a,b may have merged)
         dc_now, cu_now = compute_deltaC_roots(ra, rb)
-        # Best-first: if the pair's ΔC has fallen since it was pushed, put
-        # it back under its current ΔC instead of merging it now. Otherwise
-        # a stale score decides the merge while better pairs (e.g. the same
-        # piece with another cell) are still waiting on the heap.
-        if np.isfinite(dc_now) and dc_now < dc - _STALE_TOL:
-            heapq.heappush(heap, _heap_item(dc_now, ra, rb))
-            _LAST_GATE_STATS["reinserted_stale"] += 1
-            continue
-        _dc_real = (dc_now if np.isfinite(dc_now)
-                    and dc_now < _SPATIAL_OVERLAP_DC * 0.5 else 0.0)
-
-        # Two branches; a pair merges if either accepts it.
-        #
-        # STITCH: the ΔC gate, then the whole-cell guard and the cumulative
-        # budget. In "post" mode a ΔC-rejected pair still passes the gate if
-        # the (current-root) centroid test matches; that is the only way
-        # spatial can intervene in post-mode.
         post_override = False
-        stitch_block = None
-        if not _pair_passes_gate(dc_now, cu_now, ra, rb):
-            if (spatial_centroid_gate and spatial_gate_mode == "post"
-                    and root_centroid is not None
-                    and _spatial_overlap(ra, rb)):
-                post_override = True
-            else:
-                stitch_block = "gate"
-        if (stitch_block is None and _cell_guard_on and (has_cell[ra] or has_cell[rb])
-                and not (np.isfinite(dc_now) and dc_now >= cell_delta_c_min)):
-            stitch_block = "blocked_cell_guard"
-        if (stitch_block is None and _cum_on
-                and (cum_dc[ra] + cum_dc[rb] + _dc_real) < cumulative_delta_c_min):
-            stitch_block = "blocked_cumulative_dc"
-
-        # MAHALANOBIS RESCUE, tried only when Stitch rejects the pair: two
-        # entities whose tx clouds are enmeshed (D <= mahalanobis_d_rescue),
-        # at a coherence cost above rescue_delta_c_floor. No upper bound on
-        # ΔC: a pair Stitch blocks at ΔC >= 0 (cell guard, budget) is
-        # rescued like one at ΔC < 0, so at fixed D acceptance never gets
-        # stricter as ΔC rises. Neither Stitch
-        # guard applies: the rescue is for cells whose programs are
-        # anti-correlated on the panel (e.g. EMT), or whose genes have no
-        # panel partners in the host, so its ΔC is negative by
-        # construction. Not charged to the cumulative budget.
-        maha_rescued = False
-        if stitch_block is not None:
-            if (mahalanobis_d_rescue is not None
-                    and np.isfinite(dc_now)
-                    and dc_now > rescue_delta_c_floor):
-                _LAST_GATE_STATS["mahalanobis_rescue_checks"] += 1
-                d = _mahalanobis_distance(ra, rb)
-                if np.isfinite(d) and d <= float(mahalanobis_d_rescue):
-                    maha_rescued = True
-                    _LAST_GATE_STATS["mahalanobis_rescues"] += 1
-            if not maha_rescued:
-                if stitch_block != "gate":
-                    _LAST_GATE_STATS[stitch_block] += 1
+        if _pass == "maha":
+            # Heap key is -score. Merge if the pair still passes; put it
+            # back if its score has risen since it was pushed.
+            sc_key = -dc
+            sc_now = _maha_score(ra, rb)
+            if not np.isfinite(sc_now):
                 continue
-            _dc_real = 0.0   # a group already over budget still stops
+            if sc_now > sc_key + 1e-9:
+                heapq.heappush(heap, _heap_item(-sc_now, ra, rb))
+                _LAST_GATE_STATS["reinserted_stale"] += 1
+                continue
+            maha_rescued = True
+            _LAST_GATE_STATS["mahalanobis_rescues"] += 1
+        else:
+            # Best-first: if the pair's key has fallen since it was pushed,
+            # put it back under its current key instead of merging it now.
+            # Otherwise a stale score decides the merge while better pairs
+            # (e.g. the same piece with another cell) are still waiting.
+            if np.isfinite(dc_now) and _key(dc_now, ra, rb) < dc - _STALE_TOL:
+                heapq.heappush(heap, _heap_item(dc_now, ra, rb))
+                _LAST_GATE_STATS["reinserted_stale"] += 1
+                continue
+            # Two branches; a pair merges if either accepts it.
+            #
+            # STITCH: the ΔC gate, the whole-cell guard, then the witness
+            # floor. In "post" mode a ΔC-rejected pair still passes the gate
+            # if the (current-root) centroid test matches; that is the only
+            # way spatial can intervene in post-mode.
+            stitch_block = None
+            if not _pair_passes_gate(dc_now, cu_now, ra, rb):
+                if (spatial_centroid_gate and spatial_gate_mode == "post"
+                        and root_centroid is not None
+                        and _spatial_overlap(ra, rb)):
+                    post_override = True
+                else:
+                    stitch_block = "gate"
+            if (stitch_block is None and _cell_guard_on and (has_cell[ra] or has_cell[rb])
+                    and not (np.isfinite(dc_now) and dc_now >= cell_delta_c_min)):
+                stitch_block = "blocked_cell_guard"
+            if (stitch_block is None and witness_frac_min is not None
+                    and _witness_frac(ra, rb) < witness_frac_min):
+                stitch_block = "blocked_witness_frac"
+
+            # MAHALANOBIS RESCUE, tried only when Stitch rejects the pair
+            # (never after a first pass): two entities whose tx clouds are
+            # enmeshed, at a coherence cost above the rescue's ΔC floor. No
+            # upper bound on ΔC: a pair Stitch blocks at ΔC >= 0 (cell guard)
+            # is rescued like one at ΔC < 0. Neither Stitch guard applies:
+            # the rescue is for cells whose programs are anti-correlated on
+            # the panel (e.g. EMT), so its ΔC is negative by construction.
+            # The realized-drop floor below still applies.
+            maha_rescued = False
+            if stitch_block is not None:
+                if (mahalanobis_d_rescue is not None and not _no_rescue[0]
+                        and np.isfinite(dc_now) and dc_now > _maha_dc_lo):
+                    _LAST_GATE_STATS["mahalanobis_rescue_checks"] += 1
+                    if np.isfinite(_maha_score(ra, rb, dc_now)):
+                        maha_rescued = True
+                        _LAST_GATE_STATS["mahalanobis_rescues"] += 1
+                if not maha_rescued:
+                    if stitch_block != "gate":
+                        _LAST_GATE_STATS[stitch_block] += 1
+                    continue
 
         # Applies to both branches.
+        if _cum_on:
+            for _r in (ra, rb):
+                if np.isnan(ref_n[_r]):
+                    _c0 = float(C_of_root(_r)[0])
+                    _n0 = float(root_n_tx[_r])
+                    ref_cn[_r], ref_n[_r] = (_c0 * _n0, _n0) if np.isfinite(_c0) else (0.0, 0.0)
+            _w = ref_n[ra] + ref_n[rb]
+            if _w > 0 and not (np.isfinite(cu_now)
+                               and cu_now - (ref_cn[ra] + ref_cn[rb]) / _w >= cumulative_delta_c_min):
+                _LAST_GATE_STATS["blocked_cumulative_dc"] += 1
+                continue
         if _merged_c_on and not (np.isfinite(cu_now) and cu_now >= merged_c_min):
             _LAST_GATE_STATS["blocked_merged_c"] += 1
             continue
 
         # merge (choose new root)
         rnew = dsu.union(ra, rb)
+        if _wit_on:
+            _nw: dict[int, int] = {}
+            for _d in (_wmap.pop(ra, {}), _wmap.pop(rb, {})):
+                for _k, _v in _d.items():
+                    _nw[_k] = _nw.get(_k, 0) + _v
+            _wmap[rnew] = _nw
         rold = rb if rnew == ra else ra
         _LAST_GATE_STATS["merges_total"] += 1
         if maha_rescued:
             _LAST_GATE_STATS["merges_via_maha"] += 1
+            if _pass == "maha":
+                _LAST_GATE_STATS["maha_pass_merges"] += 1
         # Update merger-tree depth: new root carries 1 + max of children.
         merger_depth[rnew] = max(int(merger_depth[ra]),
                                   int(merger_depth[rb])) + 1
-        cum_dc[rnew] = cum_dc[ra] + cum_dc[rb] + _dc_real
+        if _cum_on:
+            ref_cn[rnew] = ref_cn[ra] + ref_cn[rb]
+            ref_n[rnew] = ref_n[ra] + ref_n[rb]
         # Track which gate drove the merge:
         #   pre-mode bypass → dc_now == 1e9 sentinel
         #   post-mode override → ΔC failed but spatial said merge
@@ -2279,9 +2502,7 @@ def stitch_entities_hierarchical(
                     continue
                 if not can_merge(rr, rn):
                     continue
-                dtry, ctry = compute_deltaC_roots(rr, rn)
-                if _pair_passes_gate(dtry, ctry, rr, rn) or _in_rescue_band(dtry):
-                    heapq.heappush(heap, _heap_item(dtry, rr, rn))
+                _repush(rr, rn)
         else:  # candidate_source == "grid"
             # No explicit boundary expansion needed: in grid mode, the
             # initial candidate enumeration is comprehensive (every
@@ -2302,16 +2523,10 @@ def stitch_entities_hierarchical(
                     seen.add(rn)
                     if not can_merge(rr, rn):
                         continue
-                    dtry, ctry = compute_deltaC_roots(rr, rn)
-                    # Re-push what either branch could still accept: a
-                    # gate-passing pair, or one in the rescue band.
-                    if _pair_passes_gate(dtry, ctry, rr, rn):
-                        heapq.heappush(heap, _heap_item(dtry, rr, rn))
+                    kind = _repush(rr, rn)
+                    if kind:
                         _LAST_GATE_STATS["requeued_pairs"] += 1
-                    elif _in_rescue_band(dtry):
-                        heapq.heappush(heap, _heap_item(dtry, rr, rn))
-                        _LAST_GATE_STATS["requeued_pairs"] += 1
-                        _LAST_GATE_STATS["requeued_band_pairs"] += 1
+                        _LAST_GATE_STATS["requeued_band_pairs"] += kind == "band"
 
     # ----------------------------------------------------------------
     # Choose stitched label per final root.
@@ -2711,6 +2926,12 @@ def apply_stitching_to_transcripts_memory_efficient(
     # `stitch_entities_hierarchical` docstring. None = off (default).
     mahalanobis_d_rescue: float | None = None,
     rescue_delta_c_floor: float = -0.2,
+    mahalanobis_2d_score_max: float | None = None,
+    mahalanobis_score: str = "d",
+    mahalanobis_first_pass: bool = False,
+    delta_c_reference: str = "max",
+    merge_order: str = "delta_c",
+    witness_frac_min: float | None = None,
 ):
     """
     Memory-efficient stitching wrapper optimized for very large datasets (10M+ rows).
@@ -2877,6 +3098,12 @@ def apply_stitching_to_transcripts_memory_efficient(
         spatial_gate_flipped=spatial_gate_flipped,
         mahalanobis_d_rescue=mahalanobis_d_rescue,
         rescue_delta_c_floor=rescue_delta_c_floor,
+        mahalanobis_2d_score_max=mahalanobis_2d_score_max,
+        mahalanobis_score=mahalanobis_score,
+        mahalanobis_first_pass=mahalanobis_first_pass,
+        delta_c_reference=delta_c_reference,
+        merge_order=merge_order,
+        witness_frac_min=witness_frac_min,
         merged_c_min=merged_c_min,
         cell_delta_c_min=cell_delta_c_min,
         cumulative_delta_c_min=cumulative_delta_c_min,

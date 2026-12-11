@@ -316,15 +316,38 @@ def test_maha_remerge_homogenizes_merged_etype():
     )
 
 
-def test_rescue_fires_on_flat_data():
-    """Visium HD bins all sit at z = 0. The constant axis is dropped
-    before inverting the covariance, so the concentric EMT pair is still
-    re-merged."""
+def test_rescue_off_on_flat_data():
+    """Visium HD bins all sit at z = 0. Without z, two stacked cells and one
+    cell with two programs give the same xy clouds, so the remerge is off
+    and the concentric pair stays apart."""
     rng = np.random.default_rng(0)
     aux, pool_A, pool_B = _build_aux_and_pools(prog_size=10, overlap_frac=0.70, cross=-0.3)
     a = _entity("a-1-1", 60, center=(0.0, 0.0, 0.0), sigma=2.0, gene_pool=pool_A, rng=rng)
     b = _entity("b-1-1", 60, center=(0.0, 0.0, 0.0), sigma=2.0, gene_pool=pool_B, rng=rng)
-    df = pd.concat([a, b], ignore_index=True).assign(z=0.0)
+    df = pd.concat([a, b], ignore_index=True)
+    for flat in (df.assign(z=0.0), df.drop(columns="z")):
+        df_out, stats = phase1_maha_remerge(flat, aux, threshold=1.0, floor=-0.2)
+        assert stats["n_rescues"] == 0
+        assert stats["off_no_z"] is True
+        assert df_out.tracer_id.astype(str).nunique() == 2
     df_out, stats = phase1_maha_remerge(df, aux, threshold=1.0, floor=-0.2)
-    assert stats["n_rescues"] >= 1
-    assert df_out.tracer_id.astype(str).nunique() == 1
+    assert stats["off_no_z"] is False and stats["n_rescues"] >= 1
+
+
+def test_2d_rule_on_flat_data():
+    """With score_max_2d set, flat data uses D − ΔC ≤ max: the concentric
+    pair (D ≈ 0) merges at 0.66 and stays apart at a max below −ΔC."""
+    rng = np.random.default_rng(0)
+    aux, pool_A, pool_B = _build_aux_and_pools(prog_size=10, overlap_frac=0.70, cross=-0.3)
+    a = _entity("a-1-1", 60, center=(0.0, 0.0, 0.0), sigma=2.0, gene_pool=pool_A, rng=rng)
+    b = _entity("b-1-1", 60, center=(0.0, 0.0, 0.0), sigma=2.0, gene_pool=pool_B, rng=rng)
+    df = pd.concat([a, b], ignore_index=True)
+    for flat in (df.assign(z=0.0), df.drop(columns="z")):
+        out, stats = phase1_maha_remerge(flat, aux, threshold=1.0, floor=-0.2, score_max_2d=0.66)
+        assert stats["rule"] == "2d" and stats["off_no_z"] is False
+        assert stats["n_rescues"] >= 1 and out.tracer_id.astype(str).nunique() == 1
+        out, stats = phase1_maha_remerge(flat, aux, threshold=1.0, floor=-0.2, score_max_2d=0.001)
+        assert stats["rule"] == "2d" and stats["n_dc_in_band"] >= 1
+        assert stats["n_rescues"] == 0 and out.tracer_id.astype(str).nunique() == 2
+    _, stats = phase1_maha_remerge(df, aux, threshold=1.0, floor=-0.2, score_max_2d=0.001)
+    assert stats["rule"] == "3d" and stats["n_rescues"] >= 1

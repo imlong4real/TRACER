@@ -5,7 +5,8 @@ with the looser ΔC_min (-0.3) and depth cap 5:
 
 * ``merged_c_min``           merged coherence C(union) must be >= this;
 * ``cell_delta_c_min``       a merge involving a whole cell needs ΔC >= this;
-* ``cumulative_delta_c_min`` ΔC summed over a group's merge tree >= this;
+* ``cumulative_delta_c_min`` realized coherence drop, C(union) minus the
+                             tx-weighted mean Stitch-entry C, >= this;
 * ``requeue_neighbours``     after a merge, re-score the new group against
                              its neighbours (grid candidates).
 
@@ -74,8 +75,8 @@ def test_cell_guard_applies_only_to_whole_cells():
     assert _n(df, aux, cell_delta_c_min=-0.25) == 1    # looser guard lets it through
 
 
-def test_cumulative_budget_counts_the_whole_merge_tree():
-    """One merge at ΔC ≈ -0.18 fits a -0.3 budget but not a -0.1 one."""
+def test_realized_floor_blocks_a_large_drop():
+    """One merge dropping C by ≈ 0.18 fits a -0.3 floor but not a -0.1 one."""
     aux, df = _pair()
     assert _n(df, aux, cumulative_delta_c_min=-0.3) == 1
     assert _n(df, aux, cumulative_delta_c_min=-0.1) == 2
@@ -98,11 +99,11 @@ def _three_programs(core=7, uniq=3, cross=-0.3, within=0.6):
     return {"W": W, "gene_to_idx": {g: i for i, g in enumerate(genes)}}, pools
 
 
-def test_cumulative_budget_stops_a_chain():
+def test_realized_floor_stops_a_chain():
     """Three fragments in a row with three different programs. With a loose
-    per-merge gate both merges happen (first ΔC ≈ -0.18, sum ≈ -0.55). A
-    -0.3 budget allows the first merge and blocks the second: it is the
-    sum over the merge tree that is limited, not each merge."""
+    per-merge gate both merges happen. A -0.3 floor allows the first merge
+    and blocks the second: the drop is measured from the fragments' entry
+    C, so it accumulates along the chain instead of resetting each merge."""
     aux, pools = _three_programs()
     rng = np.random.default_rng(3)
     df = pd.concat([_gauss_entity(f"{k}-1-1", 60, (3.0 * i, 0.0, 0.0), 1.0, pools[i], rng)
@@ -114,18 +115,23 @@ def test_cumulative_budget_stops_a_chain():
     assert _LAST_GATE_STATS["blocked_cumulative_dc"] >= 1
 
 
-def test_rescued_merge_skips_cell_guard_and_budget():
-    """A ΔC-rejected cell + partial pair (ΔC ≈ -0.18) that the Mahalanobis
-    rescue admits is merged despite the -0.1 whole-cell guard and a -0.1
-    budget; without the rescue the same guards keep it split."""
+def test_rescued_merge_skips_cell_guard_not_realized_floor():
+    """A ΔC-rejected cell + partial pair (drop ≈ 0.18) that the Mahalanobis
+    rescue admits is merged despite the -0.1 whole-cell guard, but the
+    realized-drop floor counts rescued merges: -0.3 lets it through, -0.1
+    keeps it split."""
     aux, df = _pair(etype_a="cell")
-    strict = dict(deltaC_min=0.03, cell_delta_c_min=-0.1, cumulative_delta_c_min=-0.1)
+    strict = dict(deltaC_min=0.03, cell_delta_c_min=-0.1)
+    maha = dict(mahalanobis_d_rescue=1.0, rescue_delta_c_floor=-0.5)
     assert _n(df, aux, **strict) == 2                  # gate rejects, no rescue
-    assert _n(df, aux, **strict, mahalanobis_d_rescue=1.0, rescue_delta_c_floor=-0.5) == 1
+    assert _n(df, aux, **strict, **maha, cumulative_delta_c_min=-0.3) == 1
     assert _LAST_GATE_STATS["mahalanobis_rescues"] >= 1
     assert _LAST_GATE_STATS["merges_via_maha"] == 1
     assert _LAST_GATE_STATS["blocked_cell_guard"] == 0
     assert _LAST_GATE_STATS["blocked_cumulative_dc"] == 0
+    assert _n(df, aux, **strict, **maha, cumulative_delta_c_min=-0.1) == 2
+    assert _LAST_GATE_STATS["mahalanobis_rescues"] >= 1
+    assert _LAST_GATE_STATS["blocked_cumulative_dc"] >= 1
 
 
 def test_rescue_is_tried_when_the_cell_guard_rejects():
@@ -220,8 +226,8 @@ def test_requeue_is_grid_only():
 # --------------------------------------------------------------------------
 def test_seg_defaults_are_the_chosen_set():
     s = load_config().stitch
-    assert (s.deltaC_min, s.neighborhood, s.max_merger_depth) == (-0.3, "8", 5)
-    assert (s.merged_c_min, s.cell_delta_c_min, s.cumulative_delta_c_min) == (0.0, -0.1, -0.3)
+    assert (s.deltaC_min, s.neighborhood, s.max_merger_depth) == (-0.3, "8", 50)
+    assert (s.merged_c_min, s.cell_delta_c_min, s.cumulative_delta_c_min) == (0.0, -0.1, -0.6)
     assert s.requeue_neighbours is True
     assert s.rescue_delta_c_floor == -0.5
     assert StitchConfig() == s
@@ -257,3 +263,16 @@ def test_neighborhood_validated(nb, ok):
     else:
         with pytest.raises(ValueError, match="neighborhood"):
             StitchConfig(neighborhood=nb)
+
+
+def test_realized_floor_extremes():
+    """A floor below every drop lets the whole chain merge; a floor of
+    -0.01 blocks every merge, since each one lowers C below its entry C."""
+    aux, pools = _three_programs()
+    rng = np.random.default_rng(3)
+    df = pd.concat([_gauss_entity(f"{k}-1-1", 60, (3.0 * i, 0.0, 0.0), 1.0, pools[i], rng)
+                    for i, k in enumerate("abc")], ignore_index=True)
+    loose = _n(df, aux, deltaC_min=-0.9, cumulative_delta_c_min=-0.9)
+    assert loose == 1                                    # floor loose enough: all merge
+    assert _n(df, aux, deltaC_min=-0.9, cumulative_delta_c_min=-0.01) == 3
+    assert _LAST_GATE_STATS["merges_total"] == 0

@@ -462,9 +462,11 @@ def test_stitch_homogenizes_merged_etype():
 
 
 # ---------------------------------------------------------------------
-# Flat data (Visium HD: every bin at z = 0). A constant axis is dropped
-# before the covariance is inverted; otherwise D is undefined and the
-# rescue silently never fires.
+# Flat data (Visium HD: every bin at z = 0). The rescue reads "the two
+# clouds share one volume" as evidence for one cell. With z collapsed,
+# two cells stacked in the section thickness look the same as one cell
+# with two programs, so D carries no evidence and the rescue is off.
+# _maha_d itself still drops a constant axis for pairs inside a 3D section.
 # ---------------------------------------------------------------------
 
 def test_maha_d_drops_constant_axes():
@@ -478,18 +480,98 @@ def test_maha_d_drops_constant_axes():
     assert np.isnan(_maha_d(np.zeros((5, 3)), np.zeros((5, 3))))   # nothing varies
 
 
-def test_rescue_fires_on_flat_data():
-    """The concentric EMT-like pair from test_emt_concentric_rescue_fires,
-    flattened to z = 0, is still rescued."""
-    rng = np.random.default_rng(0)
+def _emt_pair(rng, z=None):
     aux, pool_A, pool_B = _build_aux_and_pools(prog_size=10, overlap_frac=0.70, cross=-0.3)
     a = _gauss_entity("a-1-1", 60, (0.0, 0.0, 0.0), 2.0, pool_A, rng)
     b = _gauss_entity("b-1-1", 60, (0.0, 0.0, 0.0), 2.0, pool_B, rng)
-    df = pd.concat([a, b], ignore_index=True).assign(z=0.0)
+    df = pd.concat([a, b], ignore_index=True)
+    if z is not None:
+        df = df.assign(z=z)
+    return aux, df
+
+
+def _stitch_concentric(df, aux, **kw):
     out, _ = apply_stitching_to_transcripts_memory_efficient(
         df, aux=aux, candidate_source="grid", G=2.0, G_z=2.0, z_neighbor_depth=1,
         dist_threshold=10.0, deltaC_min=0.03, max_merger_depth=None, c_union_bypass=None,
-        show_progress=False, mahalanobis_d_rescue=1.0, rescue_delta_c_floor=-0.5,
+        show_progress=False, mahalanobis_d_rescue=1.0, rescue_delta_c_floor=-0.5, **kw,
     )
+    return out
+
+
+def test_rescue_off_on_flat_data():
+    """The concentric EMT-like pair from test_emt_concentric_rescue_fires,
+    flattened to z = 0: no z, no rescue, so the pair stays apart."""
+    aux, df = _emt_pair(np.random.default_rng(0), z=0.0)
+    out = _stitch_concentric(df, aux)
+    assert out["tracer_id"].astype(str).nunique() == 2
+    assert _LAST_GATE_STATS["merges_via_maha"] == 0
+    assert _LAST_GATE_STATS["mahalanobis_rescue_checks"] == 0
+    assert _LAST_GATE_STATS["mahalanobis_off_no_z"] == 1
+
+
+def test_rescue_off_when_use_3d_false():
+    """Coordinates passed as x, y only: z is unknown, so the rescue is off
+    even though the input has a z column with spread."""
+    aux, df = _emt_pair(np.random.default_rng(0))
+    out = _stitch_concentric(df, aux, use_3d=False)
+    assert out["tracer_id"].astype(str).nunique() == 2
+    assert _LAST_GATE_STATS["merges_via_maha"] == 0
+    assert _LAST_GATE_STATS["mahalanobis_off_no_z"] == 1
+
+
+def test_rescue_still_fires_in_3d():
+    """Same pair with real z spread: the rescue is on and merges it."""
+    aux, df = _emt_pair(np.random.default_rng(0))
+    out = _stitch_concentric(df, aux)
     assert out["tracer_id"].astype(str).nunique() == 1
     assert _LAST_GATE_STATS["merges_via_maha"] == 1
+    assert _LAST_GATE_STATS["mahalanobis_off_no_z"] == 0
+
+
+def test_2d_rule_fires_on_flat_data():
+    """With `mahalanobis_2d_score_max` set, flat data uses D − ΔC ≤ max
+    instead of switching off; the concentric pair (D ≈ 0) is rescued."""
+    aux, df = _emt_pair(np.random.default_rng(0), z=0.0)
+    out = _stitch_concentric(df, aux, mahalanobis_2d_score_max=0.66)
+    assert out["tracer_id"].astype(str).nunique() == 1
+    assert _LAST_GATE_STATS["merges_via_maha"] == 1
+    assert _LAST_GATE_STATS["mahalanobis_2d_rule"] == 1
+    assert _LAST_GATE_STATS["mahalanobis_off_no_z"] == 0
+
+
+def test_2d_rule_charges_delta_c():
+    """The 2D rule adds −ΔC to D: a max below −ΔC refuses the same pair,
+    though D alone would pass the 3D cut."""
+    aux, df = _emt_pair(np.random.default_rng(0), z=0.0)
+    out = _stitch_concentric(df, aux, mahalanobis_2d_score_max=0.01)
+    assert out["tracer_id"].astype(str).nunique() == 2
+    assert _LAST_GATE_STATS["mahalanobis_rescue_checks"] >= 1
+    assert _LAST_GATE_STATS["merges_via_maha"] == 0
+    assert _LAST_GATE_STATS["mahalanobis_2d_rule"] == 1
+
+
+def test_2d_rule_when_use_3d_false():
+    """x, y only: the 2D rule applies even though the z column has spread."""
+    aux, df = _emt_pair(np.random.default_rng(0))
+    out = _stitch_concentric(df, aux, use_3d=False, mahalanobis_2d_score_max=0.66)
+    assert out["tracer_id"].astype(str).nunique() == 1
+    assert _LAST_GATE_STATS["mahalanobis_2d_rule"] == 1
+
+
+def test_2d_rule_unused_in_3d():
+    """With real z the 3D cut decides; the 2D max is ignored."""
+    aux, df = _emt_pair(np.random.default_rng(0))
+    out = _stitch_concentric(df, aux, mahalanobis_2d_score_max=0.01)
+    assert out["tracer_id"].astype(str).nunique() == 1
+    assert _LAST_GATE_STATS["mahalanobis_2d_rule"] == 0
+
+
+def test_2d_rule_config_default():
+    from tracer.config import Phase1Config, StitchConfig
+    assert StitchConfig().mahalanobis_2d_score_max == 0.66
+    assert Phase1Config().maha_remerge_2d_score_max == 0.66
+    with pytest.raises(ValueError):
+        StitchConfig(mahalanobis_2d_score_max=0.0)
+    with pytest.raises(ValueError):
+        Phase1Config(maha_remerge_2d_score_max=-1.0)

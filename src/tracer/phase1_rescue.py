@@ -15,6 +15,12 @@ Mahalanobis-D computation, keeping the per-pair cost cheap on dense ROIs.
 The pipeline runner calls ``phase1_maha_remerge`` between Phase1-QC and
 Rescue when ``cfg.phase1.maha_remerge_d`` is set. When ``None``,
 behavior is bit-exact unchanged.
+
+Without a measured z (no ``z`` column, or every tx at the same z, as on
+Visium HD) overlapping xy clouds cannot tell one cell from two stacked
+cells, and the xy-only D is never larger than the 3D D. The test then
+becomes D − ΔC ≤ ``score_max_2d`` (stats ``rule="2d"``), or the remerge is a
+no-op reporting ``off_no_z=True`` when ``score_max_2d`` is None.
 """
 from __future__ import annotations
 
@@ -166,6 +172,8 @@ def phase1_maha_remerge(
     *,
     threshold: float,
     floor: float,
+    score_max_2d: float | None = None,
+    score: str = "d",
     cfg=None,
     entity_col: str = "tracer_id",
     gene_col: str = "feature_name",
@@ -196,6 +204,12 @@ def phase1_maha_remerge(
         Mahalanobis-D ceiling for rescue (typically ~1.0).
     floor : float
         ΔC magnitude bound (must be ≤ 0; typically -0.2).
+    score_max_2d : float | None
+        Used instead of ``threshold`` when the input has no z: rescue when
+        D − ΔC ≤ ``score_max_2d``. None switches the remerge off there.
+    score : str
+        "d": ``floor`` < ΔC < 0 and D ≤ ``threshold``; "d_minus_dc": ΔC < 0
+        and D − ΔC ≤ ``threshold``.
     cfg : PipelineConfig | None
         When provided, ΔC parameters (pmi_threshold, etc.) are read from
         ``cfg.phase1`` / ``cfg.stitch`` to match the surrounding
@@ -210,7 +224,7 @@ def phase1_maha_remerge(
         ``n_candidates``, ``n_dc_in_band``, ``n_rescues``, ``pairs``
         (list of dicts: src/dst labels, ΔC, D).
     """
-    from tracer.stitching import _maha_d, deltaC  # local import — avoids cycle
+    from tracer.stitching import _maha_d, _z_measured, deltaC  # local import — avoids cycle
 
     # Pull coherence/ΔC parameters from cfg when available; otherwise use
     # documented defaults that match the bench helper.
@@ -218,10 +232,15 @@ def phase1_maha_remerge(
     mode = "count"
     metric = "pmi"
     penalize_simplicity = True
+    dc_reference = "max"
     if cfg is not None:
         _p1 = getattr(cfg, "phase1", None)
         if _p1 is not None:
             pmi_thr = float(getattr(_p1, "pmi_threshold", pmi_thr))
+        _st = getattr(cfg, "stitch", None)
+        if _st is not None:
+            dc_reference = str(getattr(_st, "delta_c_reference", dc_reference))
+    _sum = score == "d_minus_dc"
 
     df = df.copy()
 
@@ -232,7 +251,18 @@ def phase1_maha_remerge(
     keep_mask = ~pd.Series(labels).isin(_SENT).to_numpy()
     keep_df = df.loc[keep_mask].reset_index(drop=True)
     if keep_df.empty:
-        return df, dict(n_candidates=0, n_dc_in_band=0, n_rescues=0, pairs=[])
+        return df, dict(n_candidates=0, n_dc_in_band=0, n_rescues=0, pairs=[],
+                        off_no_z=False, rule="3d")
+
+    # No z (see `stitching._z_measured`): two cells stacked in the section
+    # and one cell with two programs give the same xy clouds. Use the
+    # stricter 2D rule, or skip the remerge when it is unset.
+    no_z = "z" not in keep_df.columns or not _z_measured(keep_df["z"].to_numpy())
+    if no_z and score_max_2d is None:
+        if verbose:
+            print("[phase1_maha_remerge] off: input has no z axis", flush=True)
+        return df, dict(n_candidates=0, n_dc_in_band=0, n_rescues=0, pairs=[],
+                        off_no_z=True, rule="off")
 
     coord_cols = ["x", "y"] + (["z"] if "z" in df.columns else [])
     by_label = keep_df.groupby(entity_col, sort=False)
@@ -266,16 +296,22 @@ def phase1_maha_remerge(
             ga, gb, W,
             mode=mode, threshold=pmi_thr, metric=metric,
             penalize_simplicity=penalize_simplicity,
+            reference=dc_reference,
+            w_u=len(ent_coords[a]), w_v=len(ent_coords[b]),
         )
         if not np.isfinite(dc):
             continue
-        if not (floor < dc < 0.0):
+        if not (dc < 0.0 and (_sum or dc > floor)):
             continue
         n_dc_in_band += 1
         d = _maha_d(ent_coords[a], ent_coords[b])
         if not np.isfinite(d):
             continue
-        if d <= float(threshold):
+        if no_z:
+            _ok = d - dc <= float(score_max_2d)
+        else:
+            _ok = (d - dc if _sum else d) <= float(threshold)
+        if _ok:
             dsu.union(a, b)
             pairs_rescued.append(dict(
                 a=a, b=b, deltaC=float(dc), maha_D=float(d),
@@ -308,6 +344,8 @@ def phase1_maha_remerge(
         n_dc_in_band=int(n_dc_in_band),
         n_rescues=len(pairs_rescued),
         pairs=pairs_rescued,
+        off_no_z=False,
+        rule="2d" if no_z else "3d",
     )
     if verbose:
         print(
