@@ -811,6 +811,9 @@ def _stitch_entities_hierarchical_decomposable(
     # — resistant to mass-dominated cross-product counts.
     # Default 0 = off (current behavior unchanged).
     min_local_tx_per_entity: int = 0,
+    # Witness floor for pairs where neither side is a whole cell
+    # (partial / component pairs). None = same as min_local_tx_per_entity.
+    min_local_tx_partial_pair: int | None = None,
     max_pair_median_dz: float | None = None,
     min_close_edges_dz: float | None = None,
     min_close_edges_n: int = 0,
@@ -881,6 +884,7 @@ def _stitch_entities_hierarchical_decomposable(
         transcript_entity_codes=transcript_entity_codes,
         min_candidate_edges=min_candidate_edges,
         min_local_tx_per_entity=min_local_tx_per_entity,
+        min_local_tx_partial_pair=min_local_tx_partial_pair,
         max_pair_median_dz=max_pair_median_dz,
         min_close_edges_dz=min_close_edges_dz,
         min_close_edges_n=min_close_edges_n,
@@ -941,6 +945,9 @@ def stitch_entities_hierarchical(
     # — resistant to mass-dominated cross-product counts.
     # Default 0 = off (current behavior unchanged).
     min_local_tx_per_entity: int = 0,
+    # Witness floor for pairs where neither side is a whole cell
+    # (partial / component pairs). None = same as min_local_tx_per_entity.
+    min_local_tx_partial_pair: int | None = None,
     max_pair_median_dz: float | None = None,
     min_close_edges_dz: float | None = None,
     min_close_edges_n: int = 0,
@@ -1337,7 +1344,8 @@ def stitch_entities_hierarchical(
             z_offsets_with_dz0 = list(range(-z_neighbor_depth, z_neighbor_depth + 1))
             z_offsets_strict_pos = list(range(1, z_neighbor_depth + 1))
 
-        track_local = int(min_local_tx_per_entity) > 0
+        track_local = (int(min_local_tx_per_entity) > 0
+                       or int(min_local_tx_partial_pair or 0) > 0)
 
         # ----------------------------------------------------------------
         # Vectorised candidate-pair enumeration via table-level merges.
@@ -1579,13 +1587,19 @@ def stitch_entities_hierarchical(
             # count: a 2-tx entity cannot produce 3 witnesses, so the
             # raw mlt threshold unfairly blocks every merge involving
             # any below-threshold entity. Cap: eff_mlt(E) = min(mlt, n_E).
-            kept_local = {
-                p for p in candidate_pairs
-                if (pair_n_lo.get(p, 0)
-                        >= min(mlt, entity_tx_total.get(p[0], mlt))
-                    and pair_n_hi.get(p, 0)
-                        >= min(mlt, entity_tx_total.get(p[1], mlt)))
-            }
+            #
+            # Pairs with a whole cell on either side use mlt; pairs of two
+            # non-cells (partial / component) use min_local_tx_partial_pair.
+            # Two pieces of one cell often touch along a thin seam, while a
+            # wrong merge into a whole cell is the costly error.
+            mlp = mlt if min_local_tx_partial_pair is None else int(min_local_tx_partial_pair)
+            _is_cell = etypes == "cell"
+            kept_local = set()
+            for p in candidate_pairs:
+                f = mlt if (_is_cell[p[0]] or _is_cell[p[1]]) else mlp
+                if (pair_n_lo.get(p, 0) >= min(f, entity_tx_total.get(p[0], f))
+                        and pair_n_hi.get(p, 0) >= min(f, entity_tx_total.get(p[1], f))):
+                    kept_local.add(p)
             candidate_pairs = kept_local
 
         # Optional per-pair median |Δz| guard. Reject candidate pairs
@@ -2875,6 +2889,9 @@ def apply_stitching_to_transcripts_memory_efficient(
     # — resistant to mass-dominated cross-product counts.
     # Default 0 = off (current behavior unchanged).
     min_local_tx_per_entity: int = 0,
+    # Witness floor for pairs where neither side is a whole cell
+    # (partial / component pairs). None = same as min_local_tx_per_entity.
+    min_local_tx_partial_pair: int | None = None,
     max_pair_median_dz: float | None = None,
     min_close_edges_dz: float | None = None,
     min_close_edges_n: int = 0,
@@ -3084,6 +3101,7 @@ def apply_stitching_to_transcripts_memory_efficient(
         transcript_entity_codes=transcript_entity_codes,
         min_candidate_edges=min_candidate_edges,
         min_local_tx_per_entity=min_local_tx_per_entity,
+        min_local_tx_partial_pair=min_local_tx_partial_pair,
         max_pair_median_dz=max_pair_median_dz,
         min_close_edges_dz=min_close_edges_dz,
         min_close_edges_n=min_close_edges_n,

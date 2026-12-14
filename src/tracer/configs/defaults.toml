@@ -350,6 +350,10 @@ dist_threshold_um = 5.0
 # Per-entity witness floor in the shared bin neighborhood (capped at
 # min(threshold, entity n_tx) internally — landed 2026-05-14).
 min_local_tx_per_entity = 3
+# Same floor for pairs where neither side is a whole cell (partial /
+# component pairs); pairs with a whole cell keep the floor above.
+# 2026-12-14, chosen on GBM. The noseg preset keeps 3.
+min_local_tx_partial_pair = 2
 
 # Mahalanobis-D RESCUE on borderline-ΔC pairs.
 #

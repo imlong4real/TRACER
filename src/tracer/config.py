@@ -581,6 +581,8 @@ class StitchConfig:
       * ``min_local_tx_per_entity=3``: per-entity witness floor in the
         shared bin neighborhood. Capped at min(threshold, entity n_tx)
         internally.
+      * ``min_local_tx_partial_pair=2``: the same floor for pairs where
+        neither side is a whole cell (SEG; NOSEG preset keeps 3).
 
     Decomposable-coherence + DSU + heap fast path (``use_decomposable_
     stitch=True`` in ``stitching.py``) is ⚪ PLANNED as opt-in — not
@@ -638,6 +640,11 @@ class StitchConfig:
 
     # Witness floor (per-entity tx count in shared bin neighborhood)
     min_local_tx_per_entity: int = 3
+    # 2026-12-14: pairs of two non-cells (partial / component) use this floor
+    # instead; pairs with a whole cell keep min_local_tx_per_entity. Chosen on
+    # GBM: partial pieces of one cell often touch along a thin seam, and a
+    # wrong merge into a whole cell is the costly error. NOSEG preset keeps 3.
+    min_local_tx_partial_pair: int = 2
 
     # Mahalanobis-D RESCUE on borderline-ΔC pairs.
     # When `mahalanobis_d_rescue` is set (recommended ~1.0), the loop
@@ -761,6 +768,11 @@ class StitchConfig:
             raise ValueError(
                 f"stitch.min_local_tx_per_entity must be >= 0; "
                 f"got {self.min_local_tx_per_entity}"
+            )
+        if self.min_local_tx_partial_pair < 0:
+            raise ValueError(
+                f"stitch.min_local_tx_partial_pair must be >= 0; "
+                f"got {self.min_local_tx_partial_pair}"
             )
         if self.mahalanobis_d_rescue is not None and not (
             self.mahalanobis_d_rescue > 0.0

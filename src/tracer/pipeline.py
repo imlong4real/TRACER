@@ -1148,6 +1148,7 @@ NOSEG_STITCH_OVERRIDES: dict = dict(
     requeue_neighbours=False, rescue_delta_c_floor=-0.2,
     mahalanobis_score="d", mahalanobis_first_pass=False,
     delta_c_reference="max", merge_order="delta_c", witness_frac_min=None,
+    min_local_tx_partial_pair=3,
 )
 
 # Mid-pipeline QC (after Group, before Stitch).
@@ -1820,6 +1821,7 @@ def run_segmented_pipeline(df: pd.DataFrame,
         G_z=_stitch_g_z,
         z_neighbor_depth=_stitch_z_depth,
         min_local_tx_per_entity=cfg.stitch.min_local_tx_per_entity,
+        min_local_tx_partial_pair=cfg.stitch.min_local_tx_partial_pair,
         mahalanobis_d_rescue=cfg.stitch.mahalanobis_d_rescue,
         rescue_delta_c_floor=cfg.stitch.rescue_delta_c_floor,
         mahalanobis_2d_score_max=cfg.stitch.mahalanobis_2d_score_max,
@@ -2026,6 +2028,7 @@ def run_noseg_pipeline(df: pd.DataFrame, npmi_panel: pd.DataFrame,
         G_z=_stitch_g_z,
         z_neighbor_depth=_stitch_z_depth,
         min_local_tx_per_entity=cfg.stitch.min_local_tx_per_entity,
+        min_local_tx_partial_pair=cfg.stitch.min_local_tx_partial_pair,
         mahalanobis_d_rescue=cfg.stitch.mahalanobis_d_rescue,
         rescue_delta_c_floor=cfg.stitch.rescue_delta_c_floor,
         mahalanobis_2d_score_max=cfg.stitch.mahalanobis_2d_score_max,

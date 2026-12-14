@@ -44,3 +44,4 @@ mahalanobis_first_pass = false
 delta_c_reference = "max"
 merge_order = "delta_c"
 witness_frac_min = 0
+min_local_tx_partial_pair = 3
