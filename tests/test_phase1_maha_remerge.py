@@ -351,3 +351,74 @@ def test_2d_rule_on_flat_data():
         assert stats["n_rescues"] == 0 and out.tracer_id.astype(str).nunique() == 2
     _, stats = phase1_maha_remerge(df, aux, threshold=1.0, floor=-0.2, score_max_2d=0.001)
     assert stats["rule"] == "3d" and stats["n_rescues"] >= 1
+
+
+# ---------------------------------------------------------------------
+# Cell-cell block: same rule as Stitch's can_merge — two clusters that
+# both contain a whole cell are never merged, directly or via a chain.
+# ---------------------------------------------------------------------
+
+def _with_etype(df, etype):
+    df = df.copy()
+    df["_etype"] = etype
+    return df
+
+
+def test_cell_cell_pair_is_blocked():
+    """The EMT pair that merges as partials is refused when both are cells."""
+    rng = np.random.default_rng(0)
+    aux, pool_A, pool_B = _build_aux_and_pools(
+        prog_size=10, overlap_frac=0.70, cross=-0.3,
+    )
+    a = _with_etype(_entity("a", 60, center=(0.0, 0.0, 0.0),
+                            sigma=2.0, gene_pool=pool_A, rng=rng), "cell")
+    b = _with_etype(_entity("b", 60, center=(0.0, 0.0, 0.0),
+                            sigma=2.0, gene_pool=pool_B, rng=rng), "cell")
+    df = pd.concat([a, b], ignore_index=True)
+
+    df_out, stats = phase1_maha_remerge(df, aux, threshold=1.0, floor=-0.2)
+    assert stats["n_rescues"] == 0
+    assert stats["n_blocked_cell_cell"] >= 1
+    assert set(df_out.tracer_id.astype(str).unique()) == {"a", "b"}
+
+
+def test_cell_partial_pair_still_merges():
+    """A partial can still join a cell; the merged entity stays a cell."""
+    rng = np.random.default_rng(0)
+    aux, pool_A, pool_B = _build_aux_and_pools(
+        prog_size=10, overlap_frac=0.70, cross=-0.3,
+    )
+    a = _with_etype(_entity("a", 60, center=(0.0, 0.0, 0.0),
+                            sigma=2.0, gene_pool=pool_A, rng=rng), "cell")
+    b = _with_etype(_entity("b", 60, center=(0.0, 0.0, 0.0),
+                            sigma=2.0, gene_pool=pool_B, rng=rng), "partial")
+    df = pd.concat([a, b], ignore_index=True)
+
+    df_out, stats = phase1_maha_remerge(df, aux, threshold=1.0, floor=-0.2)
+    assert stats["n_rescues"] == 1
+    assert stats["n_blocked_cell_cell"] == 0
+    assert set(df_out.tracer_id.astype(str).unique()) == {"a"}
+    assert set(df_out["_etype"].astype(str).unique()) == {"cell"}
+
+
+def test_chain_through_partial_cannot_join_two_cells():
+    """cell A + partial P merge; (A+P) + cell B is then refused, so A and B
+    stay separate even though every pair is individually eligible."""
+    rng = np.random.default_rng(0)
+    aux, pool_A, pool_B = _build_aux_and_pools(
+        prog_size=10, overlap_frac=0.70, cross=-0.3,
+    )
+    a = _with_etype(_entity("a", 60, center=(0.0, 0.0, 0.0),
+                            sigma=2.0, gene_pool=pool_A, rng=rng), "cell")
+    p = _with_etype(_entity("p", 60, center=(0.0, 0.0, 0.0),
+                            sigma=2.0, gene_pool=pool_B, rng=rng), "partial")
+    b = _with_etype(_entity("b", 60, center=(0.0, 0.0, 0.0),
+                            sigma=2.0, gene_pool=pool_A, rng=rng), "cell")
+    df = pd.concat([a, p, b], ignore_index=True)
+
+    df_out, stats = phase1_maha_remerge(df, aux, threshold=1.0, floor=-0.2)
+    labels = set(df_out.tracer_id.astype(str).unique())
+    cells = set(df_out.loc[df_out["_etype"].astype(str) == "cell",
+                           "tracer_id"].astype(str).unique())
+    assert cells == {"a", "b"}, (labels, stats)
+    assert stats["n_blocked_cell_cell"] >= 1
