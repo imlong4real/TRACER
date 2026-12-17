@@ -20,7 +20,9 @@ from tracer.config import StitchConfig, load_config
 from tracer.stitching import (
     _LAST_GATE_STATS,
     _c_sep,
+    _group_witness,
     _maha_d,
+    _merge_witness_maps,
     apply_stitching_to_transcripts_memory_efficient,
 )
 from tests.test_stitch_mahalanobis_rescue import _build_aux_and_pools, _gauss_entity
@@ -144,6 +146,22 @@ def test_witness_options_need_witness_counts():
 def test_witness_order_keeps_a_lone_pair_result():
     aux, df = _pair()
     assert _n(df, aux, merge_order="witness_frac") == _n(df, aux) == 1
+
+
+def test_group_witness_counts_a_shared_bin_once():
+    """C touches A1 and A2 through the same bins of its own: once merged,
+    A1+A2 must not see C's tx in those bins twice (PR #20 review)."""
+    n_tx = np.array([2, 1, 10, 10], dtype=np.int64)    # keys 0,1: C bins; 2: A1; 3: A2
+    c_a1 = (frozenset({0, 1}), frozenset({2}))         # (C's bins, A1's bins)
+    c_a2 = (frozenset({0, 1}), frozenset({3}))         # same C bins face A2
+    assert _group_witness([c_a1], n_tx) == 3           # lone pair: min(3, 10)
+    # summing per-pair witnesses gave 3 + 3 = 6: C's 3 tx counted twice
+    assert _group_witness([c_a1, c_a2], n_tx) == 3     # min(3, 20)
+    c = _merge_witness_maps({"a1": c_a1}, {"a2": c_a2})
+    assert _group_witness(c.values(), n_tx) == 3
+    m = _merge_witness_maps({"x": c_a1}, {"x": c_a2})  # same neighbour from both
+    assert m["x"] == (frozenset({0, 1}), frozenset({2, 3}))
+    assert _group_witness([], n_tx) == 0
 
 
 # --------------------------------------------------------------------------

@@ -735,6 +735,39 @@ def _z_measured(z: np.ndarray | None) -> bool:
     return z.size > 1 and float(z.max() - z.min()) > 0.0
 
 
+def _group_witness(entries, key_n_tx: np.ndarray) -> int:
+    """Witness count of a group pair from its member pairs' witness bins.
+
+    ``entries`` holds one ``(own_bins, other_bins)`` per original pair
+    between the two groups; a bin key is a (bin, entity) row of the bin
+    counts and ``key_n_tx`` its tx. Bins are pooled per side before
+    counting, so a bin that touches several members of the other group
+    counts once. Returns the smaller side's tx.
+    """
+    own: set = set()
+    other: set = set()
+    for o_, t_ in entries:
+        own |= o_
+        other |= t_
+    if not own or not other:
+        return 0
+    n_own = int(key_n_tx[np.fromiter(own, np.int64, len(own))].sum())
+    n_other = int(key_n_tx[np.fromiter(other, np.int64, len(other))].sum())
+    return min(n_own, n_other)
+
+
+def _merge_witness_maps(a: dict, b: dict) -> dict:
+    """Union two roots' {neighbour: (own_bins, other_bins)} maps."""
+    out = dict(a)
+    for k_, (o_, t_) in b.items():
+        if k_ in out:
+            o0, t0 = out[k_]
+            out[k_] = (o0 | o_, t0 | t_)
+        else:
+            out[k_] = (o_, t_)
+    return out
+
+
 def _maha_d(ca: np.ndarray, cb: np.ndarray) -> float:
     """Mahalanobis D between two tx clouds:
     D = sqrt((μ_A − μ_B)^T Σ_pooled^-1 (μ_A − μ_B)),
@@ -1499,6 +1532,9 @@ def stitch_entities_hierarchical(
         # iteration; deferred until profiling shows this phase is hot.
         pair_n_lo: dict[tuple[int, int], int] = {}
         pair_n_hi: dict[tuple[int, int], int] = {}
+        pair_wit_lo: dict[tuple[int, int], frozenset] = {}
+        pair_wit_hi: dict[tuple[int, int], frozenset] = {}
+        wit_key_n = np.zeros(0, dtype=np.int64)
         if track_local and records:
             ar_u = all_records[
                 ["lo", "hi", "blxy", "blz", "bhxy", "bhz"]
@@ -1551,6 +1587,22 @@ def stitch_entities_hierarchical(
                     hi_summed["n_tx"].to_numpy(),
                 )
             }
+
+            # Witness bins per pair (merge_order / witness_frac_min): the
+            # (bin, entity) keys behind pair_n_lo / pair_n_hi, so a group
+            # pair counts each witness bin once (see _group_witness).
+            if merge_order == "witness_frac" or witness_frac_min is not None:
+                _bck = bc_grouped[["bin_xy", "bin_z", "comp"]].assign(
+                    key=np.arange(len(bc_grouped), dtype=np.int64))
+                wit_key_n = bc_grouped["n_tx"].to_numpy()
+                for _side, _bxy, _bz, _out in (("lo", "blxy", "blz", pair_wit_lo),
+                                               ("hi", "bhxy", "bhz", pair_wit_hi)):
+                    _k = (ar_u[["lo", "hi", _bxy, _bz]].drop_duplicates()
+                          .merge(_bck, left_on=[_bxy, _bz, _side],
+                                 right_on=["bin_xy", "bin_z", "comp"], how="inner")
+                          [["lo", "hi", "key"]])
+                    for (_l, _h), _g in _k.groupby(["lo", "hi"], sort=False)["key"]:
+                        _out[(int(_l), int(_h))] = frozenset(_g.tolist())
 
         # Optional minimum-supporting-edges filter.
         if min_candidate_edges:
@@ -2108,13 +2160,16 @@ def stitch_entities_hierarchical(
                 return True
         return False
 
-    # Witness counts (merge_order / witness_frac_min): per original pair, the
-    # smaller side's tx in the bins where they touch; summed as groups merge.
+    # Witness counts (merge_order / witness_frac_min): the smaller side's tx
+    # in the bins where two groups touch. Each root keeps, per original
+    # neighbour, the witness bins on both sides; a group pair counts each
+    # bin once, so a bin touching two members of the other group is not
+    # counted twice.
     _wit_on = merge_order == "witness_frac" or witness_frac_min is not None
-    _wmap: dict[int, dict[int, int]] = {}
+    _wmap: dict[int, dict[int, tuple[frozenset, frozenset]]] = {}
     if _wit_on:
-        _pl = pair_n_lo if candidate_source == "grid" else {}
-        _ph = pair_n_hi if candidate_source == "grid" else {}
+        _pl = pair_wit_lo if candidate_source == "grid" else {}
+        _ph = pair_wit_hi if candidate_source == "grid" else {}
         if not _pl:
             warnings.warn(
                 "Stitch: merge_order='witness_frac' / witness_frac_min need grid "
@@ -2123,14 +2178,17 @@ def stitch_entities_hierarchical(
             )
             _wit_on = False
             merge_order, witness_frac_min = "delta_c", None
+        _empty = frozenset()
         for (_i, _j) in (edges if _wit_on else ()):
-            _w = min(int(_pl.get((_i, _j), _pl.get((_j, _i), 0))),
-                     int(_ph.get((_i, _j), _ph.get((_j, _i), 0))))
-            _wmap.setdefault(int(_i), {})[int(_j)] = _w
-            _wmap.setdefault(int(_j), {})[int(_i)] = _w
+            _lo, _hi = (int(_i), int(_j)) if _i < _j else (int(_j), int(_i))
+            _wl, _wh = _pl.get((_lo, _hi), _empty), _ph.get((_lo, _hi), _empty)
+            _wmap.setdefault(_lo, {})[_hi] = (_wl, _wh)
+            _wmap.setdefault(_hi, {})[_lo] = (_wh, _wl)
 
     def _witness_frac(ra_, rb_):
-        w_ = sum(v for k, v in _wmap.get(ra_, {}).items() if dsu.find(k) == rb_)
+        w_ = _group_witness(
+            (v for k, v in _wmap.get(ra_, {}).items() if dsu.find(k) == rb_),
+            wit_key_n)
         n_ = max(min(int(root_n_tx[ra_]), int(root_n_tx[rb_])), 1)
         return min(w_ / n_, 1.0)
 
@@ -2400,11 +2458,7 @@ def stitch_entities_hierarchical(
         # merge (choose new root)
         rnew = dsu.union(ra, rb)
         if _wit_on:
-            _nw: dict[int, int] = {}
-            for _d in (_wmap.pop(ra, {}), _wmap.pop(rb, {})):
-                for _k, _v in _d.items():
-                    _nw[_k] = _nw.get(_k, 0) + _v
-            _wmap[rnew] = _nw
+            _wmap[rnew] = _merge_witness_maps(_wmap.pop(ra, {}), _wmap.pop(rb, {}))
         rold = rb if rnew == ra else ra
         _LAST_GATE_STATS["merges_total"] += 1
         if maha_rescued:
