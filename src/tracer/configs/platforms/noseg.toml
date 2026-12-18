@@ -21,6 +21,7 @@
 # use additional overrides for that experiment.
 
 [rescue]
+witness_cap = 3
 post_group_passes = 5
 
 [final_rescue]
@@ -37,3 +38,10 @@ merged_c_min = -inf
 cell_delta_c_min = -inf
 cumulative_delta_c_min = -inf
 requeue_neighbours = false
+rescue_delta_c_floor = -0.2
+mahalanobis_score = "d"
+mahalanobis_first_pass = false
+delta_c_reference = "max"
+merge_order = "delta_c"
+witness_frac_min = 0
+min_local_tx_partial_pair = 3

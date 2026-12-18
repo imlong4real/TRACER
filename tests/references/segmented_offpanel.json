@@ -38,13 +38,6 @@
     {
       "n_cells": 8,
       "n_components": 0,
-      "n_partials": 2,
-      "n_unassigned_tx": 15,
-      "stage": "Phase1-Maha-Remerge"
-    },
-    {
-      "n_cells": 8,
-      "n_components": 0,
       "n_partials": 4,
       "n_unassigned_tx": 15,
       "stage": "Split"

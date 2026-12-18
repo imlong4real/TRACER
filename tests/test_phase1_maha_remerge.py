@@ -77,10 +77,10 @@ def _entity(label: str, n: int, center, sigma, gene_pool, rng):
 # Config validation
 # ---------------------------------------------------------------------
 
-def test_config_default_ships_on():
-    """Default Phase-1-Maha-Remerge ships at D=1.0 (rescue ΔC ∈ (-0.2, 0))."""
+def test_config_default_ships_off():
+    """Default Phase-1-Maha-Remerge is off (RCC choice, 2026-12-18); floor stays -0.2."""
     cfg = Phase1Config()
-    assert cfg.maha_remerge_d == 1.0
+    assert cfg.maha_remerge_d is None
     assert cfg.maha_remerge_delta_c_floor == -0.2
 
 
@@ -239,17 +239,16 @@ def test_positive_delta_c_no_rescue():
 
 
 # ---------------------------------------------------------------------
-# Default pipeline behavior: Phase1-Maha-Remerge ships on at D=1.0 with
-# ΔC floor -0.2; setting maha_remerge_d=None disables the stage as a
-# back-compat escape hatch.
+# Default pipeline behavior: Phase1-Maha-Remerge ships off (maha_remerge_d
+# = None); set e.g. 1.0 to switch it on. ΔC floor stays -0.2.
 # ---------------------------------------------------------------------
 
-def test_pipeline_default_ships_on():
-    """Default config has Phase1-Maha-Remerge enabled at D=1.0."""
+def test_pipeline_default_ships_off():
+    """Default config has Phase1-Maha-Remerge off."""
     pytest.importorskip("tracer.stitching")
     from tracer.config import load_config
     cfg = load_config()
-    assert cfg.phase1.maha_remerge_d == 1.0
+    assert cfg.phase1.maha_remerge_d is None
     assert hasattr(cfg.phase1, "maha_remerge_delta_c_floor")
     assert cfg.phase1.maha_remerge_delta_c_floor == -0.2
 
@@ -314,3 +313,111 @@ def test_maha_remerge_homogenizes_merged_etype():
         f"merged _etype not homogenized to the priority winner: "
         f"{per_label.iloc[0]}"
     )
+
+
+def test_rescue_off_on_flat_data():
+    """Visium HD bins all sit at z = 0. Without z, two stacked cells and one
+    cell with two programs give the same xy clouds, so the remerge is off
+    and the concentric pair stays apart."""
+    rng = np.random.default_rng(0)
+    aux, pool_A, pool_B = _build_aux_and_pools(prog_size=10, overlap_frac=0.70, cross=-0.3)
+    a = _entity("a-1-1", 60, center=(0.0, 0.0, 0.0), sigma=2.0, gene_pool=pool_A, rng=rng)
+    b = _entity("b-1-1", 60, center=(0.0, 0.0, 0.0), sigma=2.0, gene_pool=pool_B, rng=rng)
+    df = pd.concat([a, b], ignore_index=True)
+    for flat in (df.assign(z=0.0), df.drop(columns="z")):
+        df_out, stats = phase1_maha_remerge(flat, aux, threshold=1.0, floor=-0.2)
+        assert stats["n_rescues"] == 0
+        assert stats["off_no_z"] is True
+        assert df_out.tracer_id.astype(str).nunique() == 2
+    df_out, stats = phase1_maha_remerge(df, aux, threshold=1.0, floor=-0.2)
+    assert stats["off_no_z"] is False and stats["n_rescues"] >= 1
+
+
+def test_2d_rule_on_flat_data():
+    """With score_max_2d set, flat data uses D − ΔC ≤ max: the concentric
+    pair (D ≈ 0) merges at 0.66 and stays apart at a max below −ΔC."""
+    rng = np.random.default_rng(0)
+    aux, pool_A, pool_B = _build_aux_and_pools(prog_size=10, overlap_frac=0.70, cross=-0.3)
+    a = _entity("a-1-1", 60, center=(0.0, 0.0, 0.0), sigma=2.0, gene_pool=pool_A, rng=rng)
+    b = _entity("b-1-1", 60, center=(0.0, 0.0, 0.0), sigma=2.0, gene_pool=pool_B, rng=rng)
+    df = pd.concat([a, b], ignore_index=True)
+    for flat in (df.assign(z=0.0), df.drop(columns="z")):
+        out, stats = phase1_maha_remerge(flat, aux, threshold=1.0, floor=-0.2, score_max_2d=0.66)
+        assert stats["rule"] == "2d" and stats["off_no_z"] is False
+        assert stats["n_rescues"] >= 1 and out.tracer_id.astype(str).nunique() == 1
+        out, stats = phase1_maha_remerge(flat, aux, threshold=1.0, floor=-0.2, score_max_2d=0.001)
+        assert stats["rule"] == "2d" and stats["n_dc_in_band"] >= 1
+        assert stats["n_rescues"] == 0 and out.tracer_id.astype(str).nunique() == 2
+    _, stats = phase1_maha_remerge(df, aux, threshold=1.0, floor=-0.2, score_max_2d=0.001)
+    assert stats["rule"] == "3d" and stats["n_rescues"] >= 1
+
+
+# ---------------------------------------------------------------------
+# Cell-cell block: same rule as Stitch's can_merge — two clusters that
+# both contain a whole cell are never merged, directly or via a chain.
+# ---------------------------------------------------------------------
+
+def _with_etype(df, etype):
+    df = df.copy()
+    df["_etype"] = etype
+    return df
+
+
+def test_cell_cell_pair_is_blocked():
+    """The EMT pair that merges as partials is refused when both are cells."""
+    rng = np.random.default_rng(0)
+    aux, pool_A, pool_B = _build_aux_and_pools(
+        prog_size=10, overlap_frac=0.70, cross=-0.3,
+    )
+    a = _with_etype(_entity("a", 60, center=(0.0, 0.0, 0.0),
+                            sigma=2.0, gene_pool=pool_A, rng=rng), "cell")
+    b = _with_etype(_entity("b", 60, center=(0.0, 0.0, 0.0),
+                            sigma=2.0, gene_pool=pool_B, rng=rng), "cell")
+    df = pd.concat([a, b], ignore_index=True)
+
+    df_out, stats = phase1_maha_remerge(df, aux, threshold=1.0, floor=-0.2)
+    assert stats["n_rescues"] == 0
+    assert stats["n_blocked_cell_cell"] >= 1
+    assert set(df_out.tracer_id.astype(str).unique()) == {"a", "b"}
+
+
+def test_cell_partial_pair_still_merges():
+    """A partial can still join a cell; the merged entity stays a cell."""
+    rng = np.random.default_rng(0)
+    aux, pool_A, pool_B = _build_aux_and_pools(
+        prog_size=10, overlap_frac=0.70, cross=-0.3,
+    )
+    a = _with_etype(_entity("a", 60, center=(0.0, 0.0, 0.0),
+                            sigma=2.0, gene_pool=pool_A, rng=rng), "cell")
+    b = _with_etype(_entity("b", 60, center=(0.0, 0.0, 0.0),
+                            sigma=2.0, gene_pool=pool_B, rng=rng), "partial")
+    df = pd.concat([a, b], ignore_index=True)
+
+    df_out, stats = phase1_maha_remerge(df, aux, threshold=1.0, floor=-0.2)
+    assert stats["n_rescues"] == 1
+    assert stats["n_blocked_cell_cell"] == 0
+    assert set(df_out.tracer_id.astype(str).unique()) == {"a"}
+    assert set(df_out["_etype"].astype(str).unique()) == {"cell"}
+
+
+def test_chain_through_partial_cannot_join_two_cells():
+    """cell A + partial P merge; (A+P) + cell B is then refused, so A and B
+    stay separate even though every pair is individually eligible."""
+    rng = np.random.default_rng(0)
+    aux, pool_A, pool_B = _build_aux_and_pools(
+        prog_size=10, overlap_frac=0.70, cross=-0.3,
+    )
+    a = _with_etype(_entity("a", 60, center=(0.0, 0.0, 0.0),
+                            sigma=2.0, gene_pool=pool_A, rng=rng), "cell")
+    p = _with_etype(_entity("p", 60, center=(0.0, 0.0, 0.0),
+                            sigma=2.0, gene_pool=pool_B, rng=rng), "partial")
+    b = _with_etype(_entity("b", 60, center=(0.0, 0.0, 0.0),
+                            sigma=2.0, gene_pool=pool_A, rng=rng), "cell")
+    df = pd.concat([a, p, b], ignore_index=True)
+
+    df_out, stats = phase1_maha_remerge(df, aux, threshold=1.0, floor=-0.2)
+    labels = set(df_out.tracer_id.astype(str).unique())
+    cells = set(df_out.loc[df_out["_etype"].astype(str) == "cell",
+                           "tracer_id"].astype(str).unique())
+    assert cells == {"a", "b"}, (labels, stats)
+    assert stats["n_blocked_cell_cell"] >= 1

@@ -94,8 +94,12 @@ def test_cfg_none_and_bundled_defaults_give_same_labels(monkeypatch, inputs, mod
     monkeypatch.undo()  # else the second capture wraps the first
     cfg = load_config()
     if mode == "noseg":
-        # NOSEG keeps its own Stitch settings (noseg platform preset).
-        cfg = dataclasses.replace(cfg, stitch=load_config(platform="noseg").stitch)
+        # NOSEG keeps its own Stitch settings (noseg platform preset) and
+        # the old Rescue witness cap.
+        cfg = dataclasses.replace(
+            cfg, stitch=load_config(platform="noseg").stitch,
+            rescue=dataclasses.replace(cfg.rescue, witness_cap=3),
+            final_rescue=dataclasses.replace(cfg.final_rescue, witness_cap=3))
     b, _ = _run(monkeypatch, RUNNERS[mode], df, panel, cfg)
     assert a == b
 
