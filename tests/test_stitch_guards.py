@@ -227,7 +227,7 @@ def test_requeue_is_grid_only():
 def test_seg_defaults_are_the_chosen_set():
     s = load_config().stitch
     assert (s.deltaC_min, s.neighborhood, s.max_merger_depth) == (-0.3, "8", 50)
-    assert (s.merged_c_min, s.cell_delta_c_min, s.cumulative_delta_c_min) == (0.0, -0.1, -0.6)
+    assert (s.merged_c_min, s.cell_delta_c_min, s.cumulative_delta_c_min) == (0.0, 0.0, -0.6)
     assert s.requeue_neighbours is True
     assert s.rescue_delta_c_floor == -0.5
     assert StitchConfig() == s

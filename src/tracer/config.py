@@ -138,11 +138,12 @@ class Phase1Config:
     #
     # the two roots are unioned via DSU. The ΔC floor (≤ 0) protects
     # against fusing engulfment doublets where composition rejects
-    # strongly. Default 1.0 ships the stage on; set to ``None`` to
-    # disable (the stage becomes a no-op). Without a z axis (Visium HD)
+    # strongly. Default ``None`` = off (chosen on the RCC windows,
+    # 2026-12-18: the remerge joined cross-type pieces); set e.g. 1.0 to
+    # switch it on. Without a z axis (Visium HD)
     # the test becomes D − ΔC ≤ maha_remerge_2d_score_max, or the stage is
     # off when that is None: see StitchConfig.mahalanobis_d_rescue.
-    maha_remerge_d: float | None = 1.0
+    maha_remerge_d: float | None = None
     maha_remerge_delta_c_floor: float = -0.2
     maha_remerge_2d_score_max: float | None = 0.66
     # "d_minus_dc": ΔC < 0 and D − ΔC ≤ maha_remerge_d (floor unused);
@@ -352,8 +353,10 @@ class RescueConfig:
     # gene-fit tiebreak, small-component damper).
     witness_min_admit: int = 3
     # Effectively uncapped (a cap equal to witness_min_admit made every
-    # eligible candidate tie). NOSEG preset: 3.
-    witness_cap: int = 10000
+    # eligible candidate tie). 5 chosen on the RCC windows (2026-12-18):
+    # an uncapped count lets one large neighbour outvote better-fitting
+    # small ones. NOSEG preset: 3.
+    witness_cap: int = 5
     # Small-component witness damper. An entity contributes at most
     # ``ceil(entity_size / witness_small_component_cap_divisor)``
     # witnesses, capped further by ``witness_cap``. Damps the influence
@@ -614,7 +617,7 @@ class StitchConfig:
     #                          constituents >= this. Mahalanobis merges count,
     #                          so -0.6 leaves room for one legitimate rescue.
     merged_c_min: float | None = 0.0
-    cell_delta_c_min: float | None = -0.1
+    cell_delta_c_min: float | None = 0.0
     cumulative_delta_c_min: float | None = -0.6
     # After each merge, re-score the new group against its neighbours
     # (grid candidates only). NOSEG preset: off.
@@ -706,7 +709,7 @@ class StitchConfig:
     # (smaller side's tx in contact bins / its size, capped at 1).
     merge_order: Literal["delta_c", "witness_frac"] = "witness_frac"
     # Stitch refuses pairs with a lower witness fraction. None / 0 = off.
-    witness_frac_min: float | None = 0.2
+    witness_frac_min: float | None = 0.35
 
     def __post_init__(self) -> None:
         if not (-1.0 <= self.deltaC_min <= 1.0):

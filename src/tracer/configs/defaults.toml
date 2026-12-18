@@ -68,8 +68,9 @@ admit_independent = false
 # Each candidate entity pair sharing a bin neighborhood is unioned via
 # DSU when:
 #     maha_remerge_delta_c_floor < ΔC < 0   AND   D ≤ maha_remerge_d
-# Comment the line below (or set to "off" via code) to disable.
-maha_remerge_d = 1.0
+# Off by default (chosen on the RCC windows, 2026-12-18). Uncomment the
+# line below to switch it on.
+# maha_remerge_d = 1.0
 maha_remerge_delta_c_floor = -0.2
 # Without z (Visium HD) the test becomes D − ΔC ≤ this; comment out to
 # switch the remerge off on such inputs.
@@ -205,7 +206,7 @@ rank_policy = "witness"
 # Minimum (capped) witness count required to admit an orphan tx.
 witness_min_admit = 3
 # Per-entity hard cap on witness contribution.
-witness_cap = 10000   # effectively uncapped
+witness_cap = 5   # chosen on the RCC windows, 2026-12-18 (was 10000)
 # Small-component damper: an entity contributes at most
 # ceil(entity_size / witness_small_component_cap_divisor) witnesses.
 witness_small_component_cap_divisor = 2
@@ -310,7 +311,7 @@ deltaC_min = -0.3
 merged_c_min = 0.0
 # a merge involving a whole cell needs ΔC >= this ("defends against
 # catastrophes": stricter than deltaC_min for cells)
-cell_delta_c_min = -0.1
+cell_delta_c_min = 0.0
 # realized coherence drop: C(union) minus the tx-weighted mean Stitch-entry
 # C of all its constituents must stay >= this (Mahalanobis merges count)
 cumulative_delta_c_min = -0.6
@@ -390,7 +391,7 @@ mahalanobis_score = "d_minus_dc"
 mahalanobis_first_pass = true
 delta_c_reference = "tx_weighted"
 merge_order = "witness_frac"
-witness_frac_min = 0.2   # 0 = off
+witness_frac_min = 0.35   # 0 = off
 
 
 # ---------------------------------------------------------------------

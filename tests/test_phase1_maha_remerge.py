@@ -77,10 +77,10 @@ def _entity(label: str, n: int, center, sigma, gene_pool, rng):
 # Config validation
 # ---------------------------------------------------------------------
 
-def test_config_default_ships_on():
-    """Default Phase-1-Maha-Remerge ships at D=1.0 (rescue ΔC ∈ (-0.2, 0))."""
+def test_config_default_ships_off():
+    """Default Phase-1-Maha-Remerge is off (RCC choice, 2026-12-18); floor stays -0.2."""
     cfg = Phase1Config()
-    assert cfg.maha_remerge_d == 1.0
+    assert cfg.maha_remerge_d is None
     assert cfg.maha_remerge_delta_c_floor == -0.2
 
 
@@ -239,17 +239,16 @@ def test_positive_delta_c_no_rescue():
 
 
 # ---------------------------------------------------------------------
-# Default pipeline behavior: Phase1-Maha-Remerge ships on at D=1.0 with
-# ΔC floor -0.2; setting maha_remerge_d=None disables the stage as a
-# back-compat escape hatch.
+# Default pipeline behavior: Phase1-Maha-Remerge ships off (maha_remerge_d
+# = None); set e.g. 1.0 to switch it on. ΔC floor stays -0.2.
 # ---------------------------------------------------------------------
 
-def test_pipeline_default_ships_on():
-    """Default config has Phase1-Maha-Remerge enabled at D=1.0."""
+def test_pipeline_default_ships_off():
+    """Default config has Phase1-Maha-Remerge off."""
     pytest.importorskip("tracer.stitching")
     from tracer.config import load_config
     cfg = load_config()
-    assert cfg.phase1.maha_remerge_d == 1.0
+    assert cfg.phase1.maha_remerge_d is None
     assert hasattr(cfg.phase1, "maha_remerge_delta_c_floor")
     assert cfg.phase1.maha_remerge_delta_c_floor == -0.2
 
