@@ -57,7 +57,7 @@ def test_partial_floor_alone_turns_witness_tracking_on():
 
 
 def test_seg_default_and_noseg_preset():
-    assert load_config().stitch.min_local_tx_partial_pair == 2
+    assert load_config().stitch.min_local_tx_partial_pair == 3
     assert load_config().stitch.min_local_tx_per_entity == 3
     assert load_config(platform="noseg").stitch.min_local_tx_partial_pair == 3
 

@@ -138,17 +138,16 @@ class Phase1Config:
     #
     # the two roots are unioned via DSU. The ΔC floor (≤ 0) protects
     # against fusing engulfment doublets where composition rejects
-    # strongly. Default ``None`` = off (chosen on the RCC windows,
-    # 2026-12-18: the remerge joined cross-type pieces); set e.g. 1.0 to
-    # switch it on. Without a z axis (Visium HD)
+    # strongly. Default 1.0 ships the stage on (main's setting); set to
+    # ``None`` to disable. Without a z axis (Visium HD)
     # the test becomes D − ΔC ≤ maha_remerge_2d_score_max, or the stage is
     # off when that is None: see StitchConfig.mahalanobis_d_rescue.
-    maha_remerge_d: float | None = None
+    maha_remerge_d: float | None = 1.0
     maha_remerge_delta_c_floor: float = -0.2
     maha_remerge_2d_score_max: float | None = 0.66
     # "d_minus_dc": ΔC < 0 and D − ΔC ≤ maha_remerge_d (floor unused);
     # "d": the test above.
-    maha_remerge_score: Literal["d", "d_minus_dc"] = "d_minus_dc"
+    maha_remerge_score: Literal["d", "d_minus_dc"] = "d"
 
     def resolve_scope(self) -> tuple[bool, bool]:
         """Return ``(seed_nuclear, admit_nuclear)`` for the Prune stage.
@@ -353,10 +352,9 @@ class RescueConfig:
     # gene-fit tiebreak, small-component damper).
     witness_min_admit: int = 3
     # Effectively uncapped (a cap equal to witness_min_admit made every
-    # eligible candidate tie). 5 chosen on the RCC windows (2026-12-18):
-    # an uncapped count lets one large neighbour outvote better-fitting
-    # small ones. NOSEG preset: 3.
-    witness_cap: int = 5
+    # eligible candidate tie). 3 matches main; 5 was chosen on the RCC
+    # windows (2026-12-18) but not kept as default. NOSEG preset: 3.
+    witness_cap: int = 3
     # Small-component witness damper. An entity contributes at most
     # ``ceil(entity_size / witness_small_component_cap_divisor)``
     # witnesses, capped further by ``witness_cap``. Damps the influence
@@ -606,7 +604,7 @@ class StitchConfig:
     c_union_bypass_max_n_tx: int | None = 50
 
     # Merger-tree depth cap (NOSEG preset keeps 3)
-    max_merger_depth: int | None = 50
+    max_merger_depth: int | None = 5
 
     # Merge-time guards, checked on every merge Stitch is about to make.
     # None (Python) or -inf (TOML) = off. NOSEG preset turns all three off.
@@ -614,11 +612,11 @@ class StitchConfig:
     #   cell_delta_c_min       a merge involving a whole cell needs ΔC >= this.
     #   cumulative_delta_c_min realized coherence drop: C(union) minus the
     #                          tx-weighted mean Stitch-entry C of all its
-    #                          constituents >= this. Mahalanobis merges count,
-    #                          so -0.6 leaves room for one legitimate rescue.
+    #                          constituents >= this. Mahalanobis merges count
+    #                          (see mahalanobis_cumulative_delta_c_min).
     merged_c_min: float | None = 0.0
-    cell_delta_c_min: float | None = 0.0
-    cumulative_delta_c_min: float | None = -0.6
+    cell_delta_c_min: float | None = -0.1
+    cumulative_delta_c_min: float | None = -0.3
     # Realized-drop floor for Mahalanobis merges only (first pass and
     # rescue). None = use cumulative_delta_c_min.
     mahalanobis_cumulative_delta_c_min: float | None = None
@@ -646,11 +644,11 @@ class StitchConfig:
 
     # Witness floor (per-entity tx count in shared bin neighborhood)
     min_local_tx_per_entity: int = 3
-    # 2026-12-14: pairs of two non-cells (partial / component) use this floor
-    # instead; pairs with a whole cell keep min_local_tx_per_entity. Chosen on
-    # GBM: partial pieces of one cell often touch along a thin seam, and a
-    # wrong merge into a whole cell is the costly error. NOSEG preset keeps 3.
-    min_local_tx_partial_pair: int = 2
+    # Pairs of two non-cells (partial / component) use this floor instead;
+    # pairs with a whole cell keep min_local_tx_per_entity. Default 3 matches
+    # main; 2 (chosen on GBM, 2026-12-14) lets partial pieces that touch along
+    # a thin seam merge.
+    min_local_tx_partial_pair: int = 3
 
     # Mahalanobis-D RESCUE on borderline-ΔC pairs.
     # When `mahalanobis_d_rescue` is set (recommended ~1.0), the loop
@@ -669,8 +667,8 @@ class StitchConfig:
     # composition may reject before geometry can override it. A rescued
     # merge skips cell_delta_c_min (merged_c_min and the realized-drop
     # floor cumulative_delta_c_min still apply). Note the
-    # engulfment doublet jikammne (ΔC = -0.49, D ≈ 0.5) was kept split by
-    # the old -0.2 floor and falls inside the -0.5 band.
+    # engulfment doublet jikammne (ΔC = -0.49, D ≈ 0.5) is kept split by
+    # the -0.2 floor; a -0.5 floor would admit it.
     # An earlier veto-direction Maha implementation was superseded —
     # the witness floor `min_local_tx_per_entity` already gates the
     # accept path adequately; geometry's useful contribution is the
@@ -693,26 +691,25 @@ class StitchConfig:
     # overlap) reproduced them, so this trades rescues for some merges of
     # cells stacked in z. None = off.
     mahalanobis_2d_score_max: float | None = 0.66
-    # 2026-11-24: SEG floor -0.2 -> -0.5. The rescue is tried whenever
-    # Stitch rejects a pair: below deltaC_min, or above it but blocked by
-    # cell_delta_c_min.
-    # NOSEG preset keeps -0.2 (its deltaC_min is 0.03).
-    rescue_delta_c_floor: float = -0.5
+    # -0.2 matches main (-0.5 was tried for SEG on 2026-11-24). The rescue
+    # is tried whenever Stitch rejects a pair: below deltaC_min, or above it
+    # but blocked by cell_delta_c_min.
+    rescue_delta_c_floor: float = -0.2
     # NOSEG preset keeps the previous behaviour for the five below.
     # Mahalanobis test: "d_minus_dc" = D − ΔC ≤ mahalanobis_d_rescue (floor
     # unused), "d" = D ≤ it with ΔC > rescue_delta_c_floor. No z: always
     # D − ΔC ≤ mahalanobis_2d_score_max.
-    mahalanobis_score: Literal["d", "d_minus_dc"] = "d_minus_dc"
+    mahalanobis_score: Literal["d", "d_minus_dc"] = "d"
     # All Mahalanobis merges first, then Stitch with the rescue off.
-    mahalanobis_first_pass: bool = True
+    mahalanobis_first_pass: bool = False
     # ΔC against the "max" of the two sides' C or their "tx_weighted" mean
     # (also used by the Phase-1 remerge).
-    delta_c_reference: Literal["max", "tx_weighted"] = "tx_weighted"
+    delta_c_reference: Literal["max", "tx_weighted"] = "max"
     # Stitch pops by "delta_c", or "witness_frac" = witness fraction + ΔC
     # (smaller side's tx in contact bins / its size, capped at 1).
-    merge_order: Literal["delta_c", "witness_frac"] = "witness_frac"
+    merge_order: Literal["delta_c", "witness_frac"] = "delta_c"
     # Stitch refuses pairs with a lower witness fraction. None / 0 = off.
-    witness_frac_min: float | None = 0.35
+    witness_frac_min: float | None = None
 
     def __post_init__(self) -> None:
         if not (-1.0 <= self.deltaC_min <= 1.0):

@@ -1136,7 +1136,7 @@ STITCH_C_UNION_BYPASS_MAX_N_TX: int | None = 50
 # chain merges cost N-1 — so the cap rewards balanced consolidations
 # and penalises chain growth (one component repeatedly absorbing
 # neighbours, the over-merge failure mode). None = off.
-STITCH_MAX_MERGER_DEPTH: int | None = 50   # 2026-12-09: 5 -> 50 nominal cap (SEG); NOSEG keeps 3
+STITCH_MAX_MERGER_DEPTH: int | None = 5   # matches main (50 was tried 2026-12-09); NOSEG keeps 3
 
 # NOSEG keeps the pre-2026-11-19 Stitch settings (same values as the bundled
 # noseg platform preset): ΔC 0.03 is what stopped NOSEG supercells, and the

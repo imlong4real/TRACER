@@ -170,10 +170,9 @@ def test_group_witness_counts_a_shared_bin_once():
 def test_seg_defaults_and_noseg_preset():
     s = load_config().stitch
     assert (s.mahalanobis_score, s.mahalanobis_first_pass, s.delta_c_reference,
-            s.merge_order, s.witness_frac_min) == ("d_minus_dc", True, "tx_weighted",
-                                                   "witness_frac", 0.35)
-    assert load_config().phase1.maha_remerge_score == "d_minus_dc"
-    assert load_config().rescue.witness_cap == load_config().final_rescue.witness_cap == 5
+            s.merge_order, s.witness_frac_min) == ("d", False, "max", "delta_c", None)
+    assert load_config().phase1.maha_remerge_score == "d"
+    assert load_config().rescue.witness_cap == load_config().final_rescue.witness_cap == 3
     n = load_config(platform="noseg")
     assert (n.stitch.mahalanobis_score, n.stitch.mahalanobis_first_pass,
             n.stitch.delta_c_reference, n.stitch.merge_order,
