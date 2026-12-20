@@ -1833,6 +1833,7 @@ def run_segmented_pipeline(df: pd.DataFrame,
         merged_c_min=cfg.stitch.merged_c_min,
         cell_delta_c_min=cfg.stitch.cell_delta_c_min,
         cumulative_delta_c_min=cfg.stitch.cumulative_delta_c_min,
+        mahalanobis_cumulative_delta_c_min=cfg.stitch.mahalanobis_cumulative_delta_c_min,
         requeue_neighbours=cfg.stitch.requeue_neighbours,
     )
     _record_stage(progression, "Stitch", df_stitched, "stitched")
@@ -2040,6 +2041,7 @@ def run_noseg_pipeline(df: pd.DataFrame, npmi_panel: pd.DataFrame,
         merged_c_min=cfg.stitch.merged_c_min,
         cell_delta_c_min=cfg.stitch.cell_delta_c_min,
         cumulative_delta_c_min=cfg.stitch.cumulative_delta_c_min,
+        mahalanobis_cumulative_delta_c_min=cfg.stitch.mahalanobis_cumulative_delta_c_min,
         requeue_neighbours=cfg.stitch.requeue_neighbours,
     )
     _record_stage(progression, "Stitch", df_stitched, "stitched")

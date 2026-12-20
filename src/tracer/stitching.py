@@ -1066,6 +1066,9 @@ def stitch_entities_hierarchical(
     merged_c_min: float | None = None,
     cell_delta_c_min: float | None = None,
     cumulative_delta_c_min: float | None = None,
+    # Realized-drop floor for Mahalanobis merges only; None = use
+    # cumulative_delta_c_min.
+    mahalanobis_cumulative_delta_c_min: float | None = None,
     # Grid mode only: after each merge, re-score the new group against
     # every group adjacent to either side and push the pairs that pass
     # (or sit in the Mahalanobis rescue band). Without it a pair that
@@ -1732,7 +1735,9 @@ def stitch_entities_hierarchical(
         return x is not None and np.isfinite(x)
     _merged_c_on = _on(merged_c_min)
     _cell_guard_on = _on(cell_delta_c_min)
-    _cum_on = _on(cumulative_delta_c_min)
+    _maha_cum = (mahalanobis_cumulative_delta_c_min
+                 if _on(mahalanobis_cumulative_delta_c_min) else cumulative_delta_c_min)
+    _cum_on = _on(cumulative_delta_c_min) or _on(_maha_cum)
     ref_cn = np.full(N, np.nan)
     ref_n = np.full(N, np.nan)
 
@@ -2439,7 +2444,8 @@ def stitch_entities_hierarchical(
                         _LAST_GATE_STATS[stitch_block] += 1
                     continue
 
-        # Applies to both branches.
+        # Applies to both branches; Mahalanobis merges use their own floor.
+        _cum_thr = _maha_cum if maha_rescued else cumulative_delta_c_min
         if _cum_on:
             for _r in (ra, rb):
                 if np.isnan(ref_n[_r]):
@@ -2447,8 +2453,8 @@ def stitch_entities_hierarchical(
                     _n0 = float(root_n_tx[_r])
                     ref_cn[_r], ref_n[_r] = (_c0 * _n0, _n0) if np.isfinite(_c0) else (0.0, 0.0)
             _w = ref_n[ra] + ref_n[rb]
-            if _w > 0 and not (np.isfinite(cu_now)
-                               and cu_now - (ref_cn[ra] + ref_cn[rb]) / _w >= cumulative_delta_c_min):
+            if _on(_cum_thr) and _w > 0 and not (np.isfinite(cu_now)
+                               and cu_now - (ref_cn[ra] + ref_cn[rb]) / _w >= _cum_thr):
                 _LAST_GATE_STATS["blocked_cumulative_dc"] += 1
                 continue
         if _merged_c_on and not (np.isfinite(cu_now) and cu_now >= merged_c_min):
@@ -2975,6 +2981,7 @@ def apply_stitching_to_transcripts_memory_efficient(
     merged_c_min: float | None = None,
     cell_delta_c_min: float | None = None,
     cumulative_delta_c_min: float | None = None,
+    mahalanobis_cumulative_delta_c_min: float | None = None,
     requeue_neighbours: bool = False,
     spatial_centroid_gate: bool = False,
     # Tightness of the spatial-overlap test. K=1 → bbox check (at
@@ -3179,6 +3186,7 @@ def apply_stitching_to_transcripts_memory_efficient(
         merged_c_min=merged_c_min,
         cell_delta_c_min=cell_delta_c_min,
         cumulative_delta_c_min=cumulative_delta_c_min,
+        mahalanobis_cumulative_delta_c_min=mahalanobis_cumulative_delta_c_min,
         requeue_neighbours=requeue_neighbours,
         **legacy_kwargs,
     )

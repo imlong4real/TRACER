@@ -619,6 +619,9 @@ class StitchConfig:
     merged_c_min: float | None = 0.0
     cell_delta_c_min: float | None = 0.0
     cumulative_delta_c_min: float | None = -0.6
+    # Realized-drop floor for Mahalanobis merges only (first pass and
+    # rescue). None = use cumulative_delta_c_min.
+    mahalanobis_cumulative_delta_c_min: float | None = None
     # After each merge, re-score the new group against its neighbours
     # (grid candidates only). NOSEG preset: off.
     requeue_neighbours: bool = True
@@ -722,6 +725,11 @@ class StitchConfig:
             raise ValueError(
                 f"stitch.neighborhood must be '0', '4', '8' or 'R<N>' (N >= 1); "
                 f"got {self.neighborhood!r}"
+            )
+        _m = self.mahalanobis_cumulative_delta_c_min
+        if _m is not None and not (-1.0 <= _m <= 1.0):
+            raise ValueError(
+                f"stitch.mahalanobis_cumulative_delta_c_min must be in [-1, 1] or None; got {_m}"
             )
         for _name in ("merged_c_min", "cell_delta_c_min", "cumulative_delta_c_min"):
             _v = getattr(self, _name)
