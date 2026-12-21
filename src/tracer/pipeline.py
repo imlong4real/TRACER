@@ -1136,7 +1136,7 @@ STITCH_C_UNION_BYPASS_MAX_N_TX: int | None = 50
 # chain merges cost N-1 — so the cap rewards balanced consolidations
 # and penalises chain growth (one component repeatedly absorbing
 # neighbours, the over-merge failure mode). None = off.
-STITCH_MAX_MERGER_DEPTH: int | None = 5   # 2026-11-19: 3 -> 5 (SEG); NOSEG keeps 3
+STITCH_MAX_MERGER_DEPTH: int | None = 5   # matches main (50 was tried 2026-12-09); NOSEG keeps 3
 
 # NOSEG keeps the pre-2026-11-19 Stitch settings (same values as the bundled
 # noseg platform preset): ΔC 0.03 is what stopped NOSEG supercells, and the
@@ -1145,7 +1145,10 @@ STITCH_MAX_MERGER_DEPTH: int | None = 5   # 2026-11-19: 3 -> 5 (SEG); NOSEG keep
 NOSEG_STITCH_OVERRIDES: dict = dict(
     deltaC_min=0.03, neighborhood="8", max_merger_depth=3,
     merged_c_min=None, cell_delta_c_min=None, cumulative_delta_c_min=None,
-    requeue_neighbours=False,
+    requeue_neighbours=False, rescue_delta_c_floor=-0.2,
+    mahalanobis_score="d", mahalanobis_first_pass=False,
+    delta_c_reference="max", merge_order="delta_c", witness_frac_min=None,
+    min_local_tx_partial_pair=3,
 )
 
 # Mid-pipeline QC (after Group, before Stitch).
@@ -1437,6 +1440,9 @@ def _resolve_pipeline_cfg(cfg, *, noseg: bool = False):
     )
     if noseg:
         stitch_cfg = dataclasses.replace(stitch_cfg, **NOSEG_STITCH_OVERRIDES)
+        # NOSEG keeps the old witness cap (= witness_min_admit).
+        rescue_cfg = dataclasses.replace(rescue_cfg, witness_cap=3)
+        final_rescue_cfg = dataclasses.replace(final_rescue_cfg, witness_cap=3)
     return PipelineConfig(
         split_phase1=split_cfg,
         phase1_qc=qc_cfg,
@@ -1673,6 +1679,8 @@ def run_segmented_pipeline(df: pd.DataFrame,
             df_pruned, npmi_panel,
             threshold=float(_p1_maha_d),
             floor=_p1_maha_floor,
+            score_max_2d=getattr(_p1, "maha_remerge_2d_score_max", None),
+            score=getattr(_p1, "maha_remerge_score", "d"),
             cfg=cfg,
             entity_col="tracer_id",
             gene_col="feature_name",
@@ -1813,11 +1821,19 @@ def run_segmented_pipeline(df: pd.DataFrame,
         G_z=_stitch_g_z,
         z_neighbor_depth=_stitch_z_depth,
         min_local_tx_per_entity=cfg.stitch.min_local_tx_per_entity,
+        min_local_tx_partial_pair=cfg.stitch.min_local_tx_partial_pair,
         mahalanobis_d_rescue=cfg.stitch.mahalanobis_d_rescue,
         rescue_delta_c_floor=cfg.stitch.rescue_delta_c_floor,
+        mahalanobis_2d_score_max=cfg.stitch.mahalanobis_2d_score_max,
+        mahalanobis_score=cfg.stitch.mahalanobis_score,
+        mahalanobis_first_pass=cfg.stitch.mahalanobis_first_pass,
+        delta_c_reference=cfg.stitch.delta_c_reference,
+        merge_order=cfg.stitch.merge_order,
+        witness_frac_min=cfg.stitch.witness_frac_min,
         merged_c_min=cfg.stitch.merged_c_min,
         cell_delta_c_min=cfg.stitch.cell_delta_c_min,
         cumulative_delta_c_min=cfg.stitch.cumulative_delta_c_min,
+        mahalanobis_cumulative_delta_c_min=cfg.stitch.mahalanobis_cumulative_delta_c_min,
         requeue_neighbours=cfg.stitch.requeue_neighbours,
     )
     _record_stage(progression, "Stitch", df_stitched, "stitched")
@@ -2013,11 +2029,19 @@ def run_noseg_pipeline(df: pd.DataFrame, npmi_panel: pd.DataFrame,
         G_z=_stitch_g_z,
         z_neighbor_depth=_stitch_z_depth,
         min_local_tx_per_entity=cfg.stitch.min_local_tx_per_entity,
+        min_local_tx_partial_pair=cfg.stitch.min_local_tx_partial_pair,
         mahalanobis_d_rescue=cfg.stitch.mahalanobis_d_rescue,
         rescue_delta_c_floor=cfg.stitch.rescue_delta_c_floor,
+        mahalanobis_2d_score_max=cfg.stitch.mahalanobis_2d_score_max,
+        mahalanobis_score=cfg.stitch.mahalanobis_score,
+        mahalanobis_first_pass=cfg.stitch.mahalanobis_first_pass,
+        delta_c_reference=cfg.stitch.delta_c_reference,
+        merge_order=cfg.stitch.merge_order,
+        witness_frac_min=cfg.stitch.witness_frac_min,
         merged_c_min=cfg.stitch.merged_c_min,
         cell_delta_c_min=cfg.stitch.cell_delta_c_min,
         cumulative_delta_c_min=cfg.stitch.cumulative_delta_c_min,
+        mahalanobis_cumulative_delta_c_min=cfg.stitch.mahalanobis_cumulative_delta_c_min,
         requeue_neighbours=cfg.stitch.requeue_neighbours,
     )
     _record_stage(progression, "Stitch", df_stitched, "stitched")

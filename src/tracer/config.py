@@ -138,10 +138,16 @@ class Phase1Config:
     #
     # the two roots are unioned via DSU. The ΔC floor (≤ 0) protects
     # against fusing engulfment doublets where composition rejects
-    # strongly. Default 1.0 ships the stage on; set to ``None`` to
-    # disable (the stage becomes a no-op).
+    # strongly. Default 1.0 ships the stage on (main's setting); set to
+    # ``None`` to disable. Without a z axis (Visium HD)
+    # the test becomes D − ΔC ≤ maha_remerge_2d_score_max, or the stage is
+    # off when that is None: see StitchConfig.mahalanobis_d_rescue.
     maha_remerge_d: float | None = 1.0
     maha_remerge_delta_c_floor: float = -0.2
+    maha_remerge_2d_score_max: float | None = 0.66
+    # "d_minus_dc": ΔC < 0 and D − ΔC ≤ maha_remerge_d (floor unused);
+    # "d": the test above.
+    maha_remerge_score: Literal["d", "d_minus_dc"] = "d"
 
     def resolve_scope(self) -> tuple[bool, bool]:
         """Return ``(seed_nuclear, admit_nuclear)`` for the Prune stage.
@@ -188,6 +194,18 @@ class Phase1Config:
             raise ValueError(
                 f"phase1.maha_remerge_delta_c_floor must be finite; "
                 f"got {self.maha_remerge_delta_c_floor}"
+            )
+        if self.maha_remerge_score not in ("d", "d_minus_dc"):
+            raise ValueError(
+                f"phase1.maha_remerge_score must be 'd' or 'd_minus_dc'; "
+                f"got {self.maha_remerge_score!r}"
+            )
+        if self.maha_remerge_2d_score_max is not None and not (
+            self.maha_remerge_2d_score_max > 0.0
+        ):
+            raise ValueError(
+                f"phase1.maha_remerge_2d_score_max must be > 0 when set; "
+                f"got {self.maha_remerge_2d_score_max}"
             )
         if self.maha_remerge_delta_c_floor > 0.0:
             raise ValueError(
@@ -333,6 +351,9 @@ class RescueConfig:
     # the 50 µm-ROI bench-derived starting point (MIN_ADMIT=3, CAP=3,
     # gene-fit tiebreak, small-component damper).
     witness_min_admit: int = 3
+    # Effectively uncapped (a cap equal to witness_min_admit made every
+    # eligible candidate tie). 3 matches main; 5 was chosen on the RCC
+    # windows (2026-12-18) but not kept as default. NOSEG preset: 3.
     witness_cap: int = 3
     # Small-component witness damper. An entity contributes at most
     # ``ceil(entity_size / witness_small_component_cap_divisor)``
@@ -561,6 +582,8 @@ class StitchConfig:
       * ``min_local_tx_per_entity=3``: per-entity witness floor in the
         shared bin neighborhood. Capped at min(threshold, entity n_tx)
         internally.
+      * ``min_local_tx_partial_pair=2``: the same floor for pairs where
+        neither side is a whole cell (SEG; NOSEG preset keeps 3).
 
     Decomposable-coherence + DSU + heap fast path (``use_decomposable_
     stitch=True`` in ``stitching.py``) is ⚪ PLANNED as opt-in — not
@@ -571,8 +594,8 @@ class StitchConfig:
     metric: Literal["pmi", "npmi"] = "pmi"
     penalize_simplicity: bool = True
     # 2026-11-19: SEG default loosened 0.03 -> -0.3 together with the
-    # merge-time guards below (whole-cell guard, merged-C floor, cumulative
-    # ΔC budget), as chosen on GBM. NOSEG keeps 0.03 (platform preset), the
+    # merge-time guards below (whole-cell guard, merged-C floor, realized
+    # coherence-drop floor), as chosen on GBM. NOSEG keeps 0.03 (platform preset), the
     # value that stopped supercells there.
     deltaC_min: float = -0.3
 
@@ -587,10 +610,16 @@ class StitchConfig:
     # None (Python) or -inf (TOML) = off. NOSEG preset turns all three off.
     #   merged_c_min           C(union) >= this.
     #   cell_delta_c_min       a merge involving a whole cell needs ΔC >= this.
-    #   cumulative_delta_c_min ΔC summed over a group's merge tree >= this.
+    #   cumulative_delta_c_min realized coherence drop: C(union) minus the
+    #                          tx-weighted mean Stitch-entry C of all its
+    #                          constituents >= this. Mahalanobis merges count
+    #                          (see mahalanobis_cumulative_delta_c_min).
     merged_c_min: float | None = 0.0
     cell_delta_c_min: float | None = -0.1
     cumulative_delta_c_min: float | None = -0.3
+    # Realized-drop floor for Mahalanobis merges only (first pass and
+    # rescue). None = use cumulative_delta_c_min.
+    mahalanobis_cumulative_delta_c_min: float | None = None
     # After each merge, re-score the new group against its neighbours
     # (grid candidates only). NOSEG preset: off.
     requeue_neighbours: bool = True
@@ -615,11 +644,17 @@ class StitchConfig:
 
     # Witness floor (per-entity tx count in shared bin neighborhood)
     min_local_tx_per_entity: int = 3
+    # Pairs of two non-cells (partial / component) use this floor instead;
+    # pairs with a whole cell keep min_local_tx_per_entity. Default 3 matches
+    # main; 2 (chosen on GBM, 2026-12-14) lets partial pieces that touch along
+    # a thin seam merge.
+    min_local_tx_partial_pair: int = 3
 
     # Mahalanobis-D RESCUE on borderline-ΔC pairs.
     # When `mahalanobis_d_rescue` is set (recommended ~1.0), the loop
-    # OVERRIDES a ΔC reject for candidate pairs whose:
-    #     rescue_delta_c_floor < ΔC < 0    AND    D ≤ mahalanobis_d_rescue
+    # OVERRIDES a Stitch reject (ΔC gate or cell guard) for
+    # candidate pairs whose:
+    #     ΔC > rescue_delta_c_floor    AND    D ≤ mahalanobis_d_rescue
     # i.e. when composition borderline-rejects AND the two tx clouds
     # are geometrically enmeshed (low Mahalanobis D relative to the
     # pooled covariance structure). Recovers EMT-like cells where the
@@ -628,15 +663,53 @@ class StitchConfig:
     # (PDAC 2 mm: ~1.8 k cell-consolidations that ΔC alone misses);
     # set to ``None`` to disable.
     #
-    # The `rescue_delta_c_floor` (default -0.2, must be ≤ 0) protects
-    # against fusing engulfment doublets (jikammne-like: ΔC = -0.49,
-    # D ≈ 0.5 — D is low, but ΔC is well below the floor → no rescue).
+    # The `rescue_delta_c_floor` (must be ≤ 0) bounds how strongly
+    # composition may reject before geometry can override it. A rescued
+    # merge skips cell_delta_c_min (merged_c_min and the realized-drop
+    # floor cumulative_delta_c_min still apply). Note the
+    # engulfment doublet jikammne (ΔC = -0.49, D ≈ 0.5) is kept split by
+    # the -0.2 floor; a -0.5 floor would admit it.
     # An earlier veto-direction Maha implementation was superseded —
     # the witness floor `min_local_tx_per_entity` already gates the
     # accept path adequately; geometry's useful contribution is the
     # rescue, not a veto.
+    #
+    # Needs a measured z. The rescue treats "both tx clouds fill one
+    # volume" as evidence for one cell. With z collapsed (Visium HD bins
+    # all at z = 0), two cells stacked in the section thickness look the
+    # same as one cell with two programs. The xy-only D is never larger
+    # than the 3D D, so the same cut would accept more pairs; without z the
+    # rescue uses `mahalanobis_2d_score_max` instead (gate stat
+    # `mahalanobis_2d_rule`), or switches off when that is None (gate stat
+    # `mahalanobis_off_no_z`).
     mahalanobis_d_rescue: float | None = 1.0
+    # Rescue rule when the input has no z:
+    #     ΔC > rescue_delta_c_floor    AND    D − ΔC ≤ mahalanobis_2d_score_max
+    # 0.66 keeps the 3D cut's chance level with one axis fewer:
+    # P(χ²₃ ≤ 1²) = P(χ²₂ ≤ 0.66²) ≈ 0.2. Tuned by dropping z from a 3D
+    # section and comparing with the 3D decisions; no 2D measure (D, bin
+    # overlap) reproduced them, so this trades rescues for some merges of
+    # cells stacked in z. None = off.
+    mahalanobis_2d_score_max: float | None = 0.66
+    # -0.2 matches main (-0.5 was tried for SEG on 2026-11-24). The rescue
+    # is tried whenever Stitch rejects a pair: below deltaC_min, or above it
+    # but blocked by cell_delta_c_min.
     rescue_delta_c_floor: float = -0.2
+    # NOSEG preset keeps the previous behaviour for the five below.
+    # Mahalanobis test: "d_minus_dc" = D − ΔC ≤ mahalanobis_d_rescue (floor
+    # unused), "d" = D ≤ it with ΔC > rescue_delta_c_floor. No z: always
+    # D − ΔC ≤ mahalanobis_2d_score_max.
+    mahalanobis_score: Literal["d", "d_minus_dc"] = "d"
+    # All Mahalanobis merges first, then Stitch with the rescue off.
+    mahalanobis_first_pass: bool = False
+    # ΔC against the "max" of the two sides' C or their "tx_weighted" mean
+    # (also used by the Phase-1 remerge).
+    delta_c_reference: Literal["max", "tx_weighted"] = "max"
+    # Stitch pops by "delta_c", or "witness_frac" = witness fraction + ΔC
+    # (smaller side's tx in contact bins / its size, capped at 1).
+    merge_order: Literal["delta_c", "witness_frac"] = "delta_c"
+    # Stitch refuses pairs with a lower witness fraction. None / 0 = off.
+    witness_frac_min: float | None = None
 
     def __post_init__(self) -> None:
         if not (-1.0 <= self.deltaC_min <= 1.0):
@@ -649,6 +722,11 @@ class StitchConfig:
             raise ValueError(
                 f"stitch.neighborhood must be '0', '4', '8' or 'R<N>' (N >= 1); "
                 f"got {self.neighborhood!r}"
+            )
+        _m = self.mahalanobis_cumulative_delta_c_min
+        if _m is not None and not (-1.0 <= _m <= 1.0):
+            raise ValueError(
+                f"stitch.mahalanobis_cumulative_delta_c_min must be in [-1, 1] or None; got {_m}"
             )
         for _name in ("merged_c_min", "cell_delta_c_min", "cumulative_delta_c_min"):
             _v = getattr(self, _name)
@@ -699,12 +777,39 @@ class StitchConfig:
                 f"stitch.min_local_tx_per_entity must be >= 0; "
                 f"got {self.min_local_tx_per_entity}"
             )
+        if self.min_local_tx_partial_pair < 0:
+            raise ValueError(
+                f"stitch.min_local_tx_partial_pair must be >= 0; "
+                f"got {self.min_local_tx_partial_pair}"
+            )
         if self.mahalanobis_d_rescue is not None and not (
             self.mahalanobis_d_rescue > 0.0
         ):
             raise ValueError(
                 f"stitch.mahalanobis_d_rescue must be > 0 when set; "
                 f"got {self.mahalanobis_d_rescue}"
+            )
+        if self.mahalanobis_2d_score_max is not None and not (
+            self.mahalanobis_2d_score_max > 0.0
+        ):
+            raise ValueError(
+                f"stitch.mahalanobis_2d_score_max must be > 0 when set; "
+                f"got {self.mahalanobis_2d_score_max}"
+            )
+        for _name, _val, _ok in (
+            ("mahalanobis_score", self.mahalanobis_score, ("d", "d_minus_dc")),
+            ("delta_c_reference", self.delta_c_reference, ("max", "tx_weighted")),
+            ("merge_order", self.merge_order, ("delta_c", "witness_frac")),
+        ):
+            if _val not in _ok:
+                raise ValueError(f"stitch.{_name} must be one of {_ok}; got {_val!r}")
+        if self.witness_frac_min is not None and self.witness_frac_min == 0.0:
+            # TOML has no null; 0 (no floor) is its spelling of off.
+            object.__setattr__(self, "witness_frac_min", None)
+        elif self.witness_frac_min is not None and not (0.0 < self.witness_frac_min <= 1.0):
+            raise ValueError(
+                f"stitch.witness_frac_min must be in (0, 1], 0 (off) or None; "
+                f"got {self.witness_frac_min}"
             )
         if not math.isfinite(self.rescue_delta_c_floor):
             raise ValueError(
