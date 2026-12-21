@@ -632,19 +632,17 @@ class StitchConfig:
     # The `rescue_delta_c_floor` (must be ≤ 0) bounds how strongly
     # composition may reject before geometry can override it. A rescued
     # merge skips cell_delta_c_min and is not charged to
-    # cumulative_delta_c_min (merged_c_min still applies). Note the
-    # engulfment doublet jikammne (ΔC = -0.49, D ≈ 0.5) was kept split by
-    # the old -0.2 floor and falls inside the -0.5 band.
+    # cumulative_delta_c_min (merged_c_min still applies). At -0.2 the
+    # engulfment doublet jikammne (ΔC = -0.49, D ≈ 0.5) stays split.
     # An earlier veto-direction Maha implementation was superseded —
     # the witness floor `min_local_tx_per_entity` already gates the
     # accept path adequately; geometry's useful contribution is the
     # rescue, not a veto.
     mahalanobis_d_rescue: float | None = 1.0
-    # 2026-11-24: SEG floor -0.2 -> -0.5. The rescue is tried whenever
-    # Stitch rejects a pair: below deltaC_min, or above it but blocked by
-    # cell_delta_c_min or the cumulative budget.
-    # NOSEG preset keeps -0.2 (its deltaC_min is 0.03).
-    rescue_delta_c_floor: float = -0.5
+    # The rescue is tried whenever Stitch rejects a pair: below
+    # deltaC_min, or above it but blocked by cell_delta_c_min or the
+    # cumulative budget.
+    rescue_delta_c_floor: float = -0.2
 
     def __post_init__(self) -> None:
         if not (-1.0 <= self.deltaC_min <= 1.0):
