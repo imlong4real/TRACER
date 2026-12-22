@@ -1,7 +1,7 @@
 {
   "form": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "$id": "urn:tracer:cirro:form:0.1.1-cirro.4",
+    "$id": "urn:tracer:cirro:form:0.1.1-cirro.5",
     "title": "TRACER Seg (Xenium)",
     "description": "Pinned TRACER Seg refinement with explicit PMI/cPMI input and complete run provenance.",
     "type": "object",
@@ -166,6 +166,12 @@
         "title": "OOM retries",
         "description": "Retries transient/OOM exits, increasing memory each attempt."
       },
+      "export_stage_labels": {
+        "type": "boolean",
+        "default": false,
+        "title": "Export per-stage labels",
+        "description": "Also save each transcript's class at every TRACER stage (stage_labels/). Does not change the result."
+      },
       "use_on_demand": {
         "type": "boolean",
         "default": false,
@@ -200,7 +206,8 @@
       "walltime_hours",
       "max_walltime_hours",
       "max_retries",
-      "use_on_demand"
+      "use_on_demand",
+      "export_stage_labels"
     ]
   }
 }

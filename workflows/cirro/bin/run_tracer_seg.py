@@ -405,6 +405,7 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--nucleus-boundaries", type=Path)
     result.add_argument("--fastparquet-shim", required=True, type=Path)
     result.add_argument("--pmi-filter", required=True, type=Path)
+    result.add_argument("--stage-wrapper", type=Path)
     for name in (
         "transcripts-source-b64",
         "pmi-source-b64",
@@ -602,6 +603,13 @@ def main() -> int:
             tracer_command += ["--g-z-um", args.g_z_um]
         if args.tau is not None:
             tracer_command += ["--tau", str(args.tau)]
+        if args.stage_wrapper:
+            # Same script and arguments, run through a read-only recorder of per-stage labels.
+            tracer_command[1:1] = [
+                str(args.stage_wrapper.resolve()),
+                "--stage-out",
+                str(outdir / "stage_labels"),
+            ]
         run_logged(tracer_command, outdir / "logs" / "tracer_stdout_stderr.log")
 
         for relative_path in REQUIRED_OUTPUTS:

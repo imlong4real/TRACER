@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:tracer:cirro:nextflow-schema:0.1.1-cirro.4",
+  "$id": "urn:tracer:cirro:nextflow-schema:0.1.1-cirro.5",
   "title": "TRACER Seg for Cirro",
   "description": "Refine Xenium transcript-to-cell assignments with an explicit PMI/cPMI reference.",
   "type": "object",
@@ -170,6 +170,12 @@
       "default": 3,
       "title": "OOM retries",
       "description": "Retries for transient/OOM exits; memory increases once per attempt."
+    },
+    "export_stage_labels": {
+      "type": "boolean",
+      "default": false,
+      "title": "Export per-stage labels",
+      "description": "Also save each transcript's class at every TRACER stage (stage_labels/). Does not change the result."
     },
     "use_on_demand": {
       "type": "boolean",

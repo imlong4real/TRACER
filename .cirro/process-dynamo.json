@@ -7,10 +7,10 @@
     "version": "ee1896de907adc7f3050ead427090f54e725f6e2"
   },
   "desc": "Refine Xenium transcript-to-cell assignments with pinned TRACER Seg and an explicit PMI/cPMI reference",
-  "documentationUrl": "https://github.com/imlong4real/TRACER/tree/feat/cirro-tracer-seg-cervical-production/workflows/cirro",
+  "documentationUrl": "https://github.com/imlong4real/TRACER/tree/cirro/tracer-seg-7efffd0/workflows/cirro",
   "executor": "NEXTFLOW",
-  "id": "tracer-seg-0-1-1-cirro",
-  "name": "TRACER Seg (Xenium)",
+  "id": "tracer-seg-0-1-1-7efffd0-cirro",
+  "name": "TRACER Seg (Xenium) main@7efffd0",
   "parentProcessIds": [
     "xenium",
     "xeniumranger-resegment-1-0"

@@ -66,6 +66,7 @@ process TRACER_SEG {
     path runner
     path fastparquet_shim
     path pmi_filter
+    path stage_wrapper
     val sample_name
     val platform
     val qv_min
@@ -77,6 +78,7 @@ process TRACER_SEG {
     val min_tx_per_cell_for_scores
     val score_mode
     val seed
+    val export_stage_labels
     val transcripts_source_b64
     val pmi_source_b64
     val pmi_original_path_b64
@@ -99,6 +101,7 @@ process TRACER_SEG {
     def configArg = user_config ? "--user-config '${user_config}'" : ''
     def cellMaskArg = cell_boundaries ? "--cell-boundaries '${cell_boundaries}'" : ''
     def nucleusMaskArg = nucleus_boundaries ? "--nucleus-boundaries '${nucleus_boundaries}'" : ''
+    def stageArg = export_stage_labels ? "--stage-wrapper '${stage_wrapper}'" : ''
     def taskMemoryB64 = task.memory.toString().bytes.encodeBase64().toString()
     def taskQueueB64 = (task.queue ?: '').toString().bytes.encodeBase64().toString()
 
@@ -144,7 +147,8 @@ process TRACER_SEG {
       ${tauArg} \
       ${configArg} \
       ${cellMaskArg} \
-      ${nucleusMaskArg}
+      ${nucleusMaskArg} \
+      ${stageArg}
     """
 
     stub:
@@ -209,6 +213,11 @@ workflow {
         error "Cannot locate workflows/cirro/bin/filter_pmi_to_genes.py"
     }
     pmi_filter_ch = Channel.value(pmi_filter_path)
+    stage_wrapper_path = file("${runner_path.parent}/run_tracer_with_stages.py")
+    if (!stage_wrapper_path.exists()) {
+        error "Cannot locate workflows/cirro/bin/run_tracer_with_stages.py"
+    }
+    stage_wrapper_ch = Channel.value(stage_wrapper_path)
 
     TRACER_SEG(
         transcripts_ch,
@@ -219,6 +228,7 @@ workflow {
         runner_ch,
         fastparquet_shim_ch,
         pmi_filter_ch,
+        stage_wrapper_ch,
         params.sample_name,
         params.platform,
         params.qv_min == null ? '' : params.qv_min.toString(),
@@ -230,6 +240,7 @@ workflow {
         params.min_tx_per_cell_for_scores as int,
         params.score_mode,
         params.seed as int,
+        params.export_stage_labels as boolean,
         sourceB64(resolved_transcripts),
         sourceB64(params.pmi),
         sourceB64(params.pmi_original_path),

@@ -17,6 +17,7 @@
   "min_tx_per_cell_for_scores": "$.dataset.params.min_tx_per_cell_for_scores",
   "score_mode": "$.dataset.params.score_mode",
   "seed": "$.dataset.params.seed",
+  "export_stage_labels": "$.dataset.params.export_stage_labels",
   "cpus": "$.dataset.params.cpus",
   "memory_gb": "$.dataset.params.memory_gb",
   "max_memory_gb": "$.dataset.params.max_memory_gb",
@@ -26,7 +27,7 @@
   "use_on_demand": "$.dataset.params.use_on_demand",
   "outdir": "$.dataset.dataPath",
   "tracer_version": "0.1.1",
-  "tracer_source_commit": "ee259003be572581c434dd5bed40d7568f05f906",
-  "tracer_oci_image": "ghcr.io/imlong4real/tracer@sha256:1ab4e0b2704fad56237fb4a9099c4ecbd1d83c71a52b3738386e5fafca90d282",
-  "tracer_container": "ghcr.io/imlong4real/tracer@sha256:1ab4e0b2704fad56237fb4a9099c4ecbd1d83c71a52b3738386e5fafca90d282"
+  "tracer_source_commit": "7efffd03c125d6b0040af7a276fde01a0bad4136",
+  "tracer_oci_image": "ghcr.io/imlong4real/tracer@sha256:a77d0d8a1ecde67baac15fafd5886a09888c4e80b54936e4ee2b8809a148f864",
+  "tracer_container": "ghcr.io/imlong4real/tracer@sha256:a77d0d8a1ecde67baac15fafd5886a09888c4e80b54936e4ee2b8809a148f864"
 }

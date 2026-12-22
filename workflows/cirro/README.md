@@ -7,8 +7,8 @@ adapter.
 ## Reproducibility pins
 
 - TRACER version: `0.1.1`
-- TRACER source commit: `ee259003be572581c434dd5bed40d7568f05f906`
-- OCI image: `ghcr.io/imlong4real/tracer@sha256:1ab4e0b2704fad56237fb4a9099c4ecbd1d83c71a52b3738386e5fafca90d282`
+- TRACER source commit: `7efffd03c125d6b0040af7a276fde01a0bad4136`
+- OCI image: `ghcr.io/imlong4real/tracer@sha256:a77d0d8a1ecde67baac15fafd5886a09888c4e80b54936e4ee2b8809a148f864`
 - The image was produced by the successful GitHub Actions run for the source
   commit above. Cirro users cannot change the pin through the form.
 
@@ -59,6 +59,8 @@ Cirro publishes `tracer_results/` into the destination dataset:
 - `provenance/pmi_overlap_receipt.json` with the original and effective cPMI
   identities, platform overlap, and surviving edge count
 - `provenance/adapter_resource_usage.json` plus core `runtime_memory.json`
+- `stage_labels/` (only with `--export_stage_labels true`): each transcript's class
+  at every stage. The recorder only reads, so the partition is unchanged
 - `pipeline_info/` Nextflow trace, report, timeline, and DAG
 
 ## Retry behavior
@@ -90,13 +92,13 @@ sample used by the upstream TRACER segmented smoke tests.
 ```bash
 module load gcc/9.3.0 openjdk/17.0.8.1_1 singularity/3.8.7 Nextflow/22.10.0-RC1
 mkdir -p workflows/cirro/tests/work
-singularity pull workflows/cirro/tests/work/tracer-ee259003.sif \
-  docker://ghcr.io/imlong4real/tracer@sha256:1ab4e0b2704fad56237fb4a9099c4ecbd1d83c71a52b3738386e5fafca90d282
-singularity exec workflows/cirro/tests/work/tracer-ee259003.sif \
+singularity pull workflows/cirro/tests/work/tracer-7efffd03.sif \
+  docker://ghcr.io/imlong4real/tracer@sha256:a77d0d8a1ecde67baac15fafd5886a09888c4e80b54936e4ee2b8809a148f864
+singularity exec workflows/cirro/tests/work/tracer-7efffd03.sif \
   python workflows/cirro/tests/make_smoke_fixture.py \
   --outdir workflows/cirro/tests/work/input
 nextflow run workflows/cirro/main.nf -profile singularity \
-  --tracer_container "$PWD/workflows/cirro/tests/work/tracer-ee259003.sif" \
+  --tracer_container "$PWD/workflows/cirro/tests/work/tracer-7efffd03.sif" \
   --transcripts workflows/cirro/tests/work/input/synthetic_xenium_transcripts.parquet \
   --pmi workflows/cirro/tests/work/input/synthetic_cpmi.csv.gz \
   --sample_name tracer_cirro_smoke --platform xenium \
