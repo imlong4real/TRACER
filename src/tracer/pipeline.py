@@ -1537,7 +1537,7 @@ def run_segmented_pipeline(df: pd.DataFrame,
     # "UNASSIGNED" and missing ids read as "nan"; left as is they form one
     # giant pseudo-cell. The output cell_id stays pristine (above).
     _cid = df["cell_id"].astype(str)
-    _unas = _cid.isin(_UNASSIGNED_CELL_IDS)
+    _unas = df["cell_id"].isna() | _cid.isin(_UNASSIGNED_CELL_IDS)
     if _unas.any():
         df = df.assign(cell_id=_cid.where(~_unas, "-1"))
     progression: list[dict[str, Any]] = []

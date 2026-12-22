@@ -80,14 +80,16 @@ def test_unassigned_spellings_match_minus_one():
     df["cell_id"] = df["cell_id"].astype(str)
     df.loc[df.index % 5 == 0, "cell_id"] = "-1"   # some unassigned tx
     ref, _ = run_segmented_pipeline(df.copy(), panel, cfg=load_config())
-    for token in ("UNASSIGNED", "nan"):
+    for token in ("UNASSIGNED", "nan", pd.NA):
         alt = df.copy()
-        alt["cell_id"] = alt["cell_id"].astype(str).replace("-1", token)
+        alt["cell_id"] = alt["cell_id"].astype("string").replace("-1", token)
+        pristine = alt.set_index("transcript_id")["cell_id"].astype(str)
         out, _ = run_segmented_pipeline(alt, panel, cfg=load_config())
         a = ref.set_index("transcript_id")["tracer_id"].astype(str)
         b = out.set_index("transcript_id")["tracer_id"].astype(str)
         assert (a.reindex(b.index) == b).all()
-        assert token in set(out["cell_id"].astype(str))
+        restored = out.set_index("transcript_id")["cell_id"].astype(str)
+        pd.testing.assert_series_equal(restored.reindex(pristine.index), pristine)
 
 
 def test_partition_nonempty_and_etype_consistent():

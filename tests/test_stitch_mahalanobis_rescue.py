@@ -1,7 +1,7 @@
 """Tests for the Mahalanobis-D RESCUE in Stitch.
 
 The rescue overrides a ΔC reject when:
-    rescue_delta_c_floor < ΔC < 0   AND   D ≤ mahalanobis_d_rescue
+    rescue_delta_c_floor < ΔC   AND   D ≤ mahalanobis_d_rescue
 
 i.e. when composition borderline-rejects but the two tx clouds are
 geometrically enmeshed (low Maha D ⇒ one cell with anti-correlated
@@ -192,10 +192,7 @@ def test_emt_concentric_rescue_fires():
 
 # ---------------------------------------------------------------------
 # Engulfment proxy — strongly-negative ΔC, low D.
-# The -0.2 floor (pre-2026-11-24 default; still the NOSEG preset) protects
-# this ΔC ≈ -0.43 pair → no rescue. The current -0.5 default does NOT:
-# see test_engulfment_doublet_protected_by_default_floor for a pair that
-# the default does keep apart.
+# The default -0.2 floor protects this ΔC ≈ -0.43 pair.
 # Permissive floor (-1.0) would rescue — confirms the floor is what
 # protects, not some other mechanism.
 # ---------------------------------------------------------------------
@@ -291,6 +288,18 @@ def test_rescue_monotone_in_delta_c(overlap, cross):
     out, _ = apply_stitching_to_transcripts_memory_efficient(
         df.copy(), aux=aux, rescue_delta_c_floor=-0.5, cell_delta_c_min=0.1, **_RESCUE_KW)
     assert out["tracer_id"].astype(str).nunique() == 1
+    assert _LAST_GATE_STATS["merges_via_maha"] == 1
+
+
+@pytest.mark.parametrize("flat", [False, True])
+def test_noseg_rescue_below_positive_gate(flat):
+    """At ΔC ≈ 0.014, the pair still needs rescue under NOSEG's 0.03 gate."""
+    aux, df = _concentric_pair(overlap=0.9, cross=-0.4)
+    if flat:
+        df["z"] = 0.0
+    out, _ = apply_stitching_to_transcripts_memory_efficient(
+        df, aux=aux, mode="count", metric="pmi", threshold=0.2, **_RESCUE_KW)
+    assert out["tracer_id"].nunique() == 1
     assert _LAST_GATE_STATS["merges_via_maha"] == 1
 
 

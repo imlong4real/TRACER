@@ -11,8 +11,8 @@ Stitch acceptance is layered:
       acceptance gate (ΔC ≥ ``deltaC_min``, or C(union) ≥
       ``c_union_bypass`` when size-capped),
   (4) optional Mahalanobis RESCUE (``mahalanobis_d_rescue``) — when
-      composition borderline-rejects (``rescue_delta_c_floor`` <
-      ΔC < 0) AND the two tx clouds are geometrically enmeshed
+      Stitch rejects a pair with ΔC > ``rescue_delta_c_floor``
+      and the two tx clouds are geometrically enmeshed
       (Maha D ≤ threshold), override the rejection. Recovers EMT-like
       cells whose two-program anti-correlation makes ΔC reject a
       legitimate single-cell merge. The ΔC floor protects against
@@ -1977,10 +1977,9 @@ def stitch_entities_hierarchical(
         return float(Cunion - (1.0 / n_union) - C_sep), float(Cunion)
 
     def _in_rescue_band(dc):
-        """ΔC fails the gate but the Mahalanobis rescue could still admit
-        the pair; such pairs go on the heap so the rescue gets to see them."""
+        """NOSEG's positive gate can reject even a small positive ΔC."""
         return (mahalanobis_d_rescue is not None and np.isfinite(dc)
-                and rescue_delta_c_floor < dc < 0.0)
+                and dc > rescue_delta_c_floor)
 
     def _pair_passes_gate(dc, c_union, ra, rb):
         """Acceptance gate: ΔC ≥ deltaC_min OR (bypass set and C_union ≥ bypass).
@@ -2076,11 +2075,7 @@ def stitch_entities_hierarchical(
             # time and merged via the spatial-override path.
             heapq.heappush(heap, _heap_item(di, i, j))
         elif _in_rescue_band(di):
-            # Mahalanobis-rescue candidate: ΔC says reject but ΔC sits
-            # in the rescue band. Push at the real (negative) ΔC so
-            # the rescue gets a chance at pop time. The pop-time check
-            # re-evaluates ΔC against current roots and consults the
-            # Maha distance before admitting.
+            # Keep the real ΔC priority and test distance on the current roots at pop.
             heapq.heappush(heap, _heap_item(di, i, j))
 
     # Neighbour sets per root (requeue_neighbours, grid mode): the original
@@ -2139,21 +2134,11 @@ def stitch_entities_hierarchical(
                 and (cum_dc[ra] + cum_dc[rb] + _dc_real) < cumulative_delta_c_min):
             stitch_block = "blocked_cumulative_dc"
 
-        # MAHALANOBIS RESCUE, tried only when Stitch rejects the pair: two
-        # entities whose tx clouds are enmeshed (D <= mahalanobis_d_rescue),
-        # at a coherence cost above rescue_delta_c_floor. No upper bound on
-        # ΔC: a pair Stitch blocks at ΔC >= 0 (cell guard, budget) is
-        # rescued like one at ΔC < 0, so at fixed D acceptance never gets
-        # stricter as ΔC rises. Neither Stitch
-        # guard applies: the rescue is for cells whose programs are
-        # anti-correlated on the panel (e.g. EMT), or whose genes have no
-        # panel partners in the host, so its ΔC is negative by
-        # construction. Not charged to the cumulative budget.
+        # Rescue can override the gate, cell guard or budget. Use the same
+        # ΔC floor as at queue insertion, even when the score has changed.
         maha_rescued = False
         if stitch_block is not None:
-            if (mahalanobis_d_rescue is not None
-                    and np.isfinite(dc_now)
-                    and dc_now > rescue_delta_c_floor):
+            if _in_rescue_band(dc_now):
                 _LAST_GATE_STATS["mahalanobis_rescue_checks"] += 1
                 d = _mahalanobis_distance(ra, rb)
                 if np.isfinite(d) and d <= float(mahalanobis_d_rescue):
@@ -2163,7 +2148,7 @@ def stitch_entities_hierarchical(
                 if stitch_block != "gate":
                     _LAST_GATE_STATS[stitch_block] += 1
                 continue
-            _dc_real = 0.0   # a group already over budget still stops
+            _dc_real = 0.0   # rescued merges do not consume the budget
 
         # Applies to both branches.
         if _merged_c_on and not (np.isfinite(cu_now) and cu_now >= merged_c_min):
