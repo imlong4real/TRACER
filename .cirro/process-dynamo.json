@@ -4,7 +4,7 @@
     "repository": "GITHUBPUBLIC",
     "script": "workflows/cirro/main.nf",
     "uri": "imlong4real/TRACER",
-    "version": "ee1896de907adc7f3050ead427090f54e725f6e2"
+    "version": "637881b64aebb79e696a25ac296db57166b62376"
   },
   "desc": "Refine Xenium transcript-to-cell assignments with pinned TRACER Seg and an explicit PMI/cPMI reference",
   "documentationUrl": "https://github.com/imlong4real/TRACER/tree/cirro/tracer-seg-7efffd0/workflows/cirro",
