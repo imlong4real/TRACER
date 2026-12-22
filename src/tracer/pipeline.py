@@ -88,6 +88,8 @@ def _resolve_stitch_g_z(df: pd.DataFrame, cfg, auto_Gz: float,
 # scales with this. See benchmarks/pdac_pmi_sweep/ and
 # benchmarks/pdac_full_seq{,_thr0}_strict/ for the validation suite.
 PMI_THR = 0.2
+# Input cell_id values that mean "unassigned" (normalised to "-1" at entry).
+_UNASSIGNED_CELL_IDS = ("-1", "UNASSIGNED", "Unassigned", "unassigned", "nan", "NaN", "None", "")
 TX_WEIGHTED_PRUNE = True   # tx-weighted greedy bad-edge prune (1a/1c)
 SPLIT_PHASE1_DZ = 2.0      # µm; if consecutive z-sorted tx gap > this,
                             #     split entity at that point.
@@ -1145,7 +1147,7 @@ STITCH_MAX_MERGER_DEPTH: int | None = 5   # 2026-11-19: 3 -> 5 (SEG); NOSEG keep
 NOSEG_STITCH_OVERRIDES: dict = dict(
     deltaC_min=0.03, neighborhood="8", max_merger_depth=3,
     merged_c_min=None, cell_delta_c_min=None, cumulative_delta_c_min=None,
-    requeue_neighbours=False,
+    requeue_neighbours=False, rescue_delta_c_floor=-0.2,
 )
 
 # Mid-pipeline QC (after Group, before Stitch).
@@ -1531,6 +1533,13 @@ def run_segmented_pipeline(df: pd.DataFrame,
     )
     if not _input_cell_id.index.is_unique:
         raise ValueError("transcript_id must be unique to restore pristine cell_id")
+    # Unassigned tx are "-1" inside TRACER. Xenium and CosMx write
+    # "UNASSIGNED" and missing ids read as "nan"; left as is they form one
+    # giant pseudo-cell. The output cell_id stays pristine (above).
+    _cid = df["cell_id"].astype(str)
+    _unas = df["cell_id"].isna() | _cid.isin(_UNASSIGNED_CELL_IDS)
+    if _unas.any():
+        df = df.assign(cell_id=_cid.where(~_unas, "-1"))
     progression: list[dict[str, Any]] = []
     _record_stage(progression, "input", df.assign(_lbl=df["cell_id"].astype(str)), "_lbl")
 

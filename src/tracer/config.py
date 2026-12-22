@@ -618,8 +618,9 @@ class StitchConfig:
 
     # Mahalanobis-D RESCUE on borderline-ΔC pairs.
     # When `mahalanobis_d_rescue` is set (recommended ~1.0), the loop
-    # OVERRIDES a ΔC reject for candidate pairs whose:
-    #     rescue_delta_c_floor < ΔC < 0    AND    D ≤ mahalanobis_d_rescue
+    # OVERRIDES a Stitch reject (ΔC gate, cell guard or budget) for
+    # candidate pairs whose:
+    #     ΔC > rescue_delta_c_floor    AND    D ≤ mahalanobis_d_rescue
     # i.e. when composition borderline-rejects AND the two tx clouds
     # are geometrically enmeshed (low Mahalanobis D relative to the
     # pooled covariance structure). Recovers EMT-like cells where the
@@ -628,14 +629,19 @@ class StitchConfig:
     # (PDAC 2 mm: ~1.8 k cell-consolidations that ΔC alone misses);
     # set to ``None`` to disable.
     #
-    # The `rescue_delta_c_floor` (default -0.2, must be ≤ 0) protects
-    # against fusing engulfment doublets (jikammne-like: ΔC = -0.49,
-    # D ≈ 0.5 — D is low, but ΔC is well below the floor → no rescue).
+    # The `rescue_delta_c_floor` (must be ≤ 0) bounds how strongly
+    # composition may reject before geometry can override it. A rescued
+    # merge skips cell_delta_c_min and is not charged to
+    # cumulative_delta_c_min (merged_c_min still applies). At -0.2 the
+    # engulfment doublet jikammne (ΔC = -0.49, D ≈ 0.5) stays split.
     # An earlier veto-direction Maha implementation was superseded —
     # the witness floor `min_local_tx_per_entity` already gates the
     # accept path adequately; geometry's useful contribution is the
     # rescue, not a veto.
     mahalanobis_d_rescue: float | None = 1.0
+    # The rescue is tried whenever Stitch rejects a pair: below
+    # deltaC_min, or above it but blocked by cell_delta_c_min or the
+    # cumulative budget.
     rescue_delta_c_floor: float = -0.2
 
     def __post_init__(self) -> None:

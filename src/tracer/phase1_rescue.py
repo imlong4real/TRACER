@@ -58,39 +58,6 @@ class _DSU:
 
 
 # ---------------------------------------------------------------
-# Mahalanobis-D between two tx clouds
-# (lifted from tracer.stitching._mahalanobis_distance — same math)
-# ---------------------------------------------------------------
-def _maha_d(ca: np.ndarray, cb: np.ndarray) -> float:
-    if ca is None or cb is None or ca.size == 0 or cb.size == 0:
-        return float("nan")
-    n_a = int(ca.shape[0])
-    n_b = int(cb.shape[0])
-    if n_a < 2 or n_b < 2:
-        return float("nan")
-    mu_a = ca.mean(axis=0)
-    mu_b = cb.mean(axis=0)
-    cov_a = np.atleast_2d(np.cov(ca, rowvar=False, ddof=1))
-    cov_b = np.atleast_2d(np.cov(cb, rowvar=False, ddof=1))
-    denom = float(n_a + n_b - 2)
-    if denom <= 0.0:
-        return float("nan")
-    cov_pooled = ((n_a - 1) * cov_a + (n_b - 1) * cov_b) / denom
-    try:
-        cond = np.linalg.cond(cov_pooled)
-        if not np.isfinite(cond) or cond > 1e12:
-            return float("nan")
-        diff = (mu_a - mu_b).reshape(-1, 1)
-        sol = np.linalg.solve(cov_pooled, diff)
-        d2 = float((diff.T @ sol).item())
-    except np.linalg.LinAlgError:
-        return float("nan")
-    if not np.isfinite(d2) or d2 < 0.0:
-        return float("nan")
-    return float(np.sqrt(d2))
-
-
-# ---------------------------------------------------------------
 # Candidate-pair enumeration (xy 8-Moore + ±z_neighbor_depth z bins)
 # ---------------------------------------------------------------
 def _candidate_pairs(
@@ -216,6 +183,10 @@ def phase1_maha_remerge(
       3. Compute Mahalanobis D over the two entities' tx coords.
       4. If D <= threshold: union via DSU.
 
+    Two clusters that both contain a whole cell are never merged, the
+    same rule as Stitch's ``can_merge``. The check is on DSU roots, so a
+    chain (cell A + partial, then that group + cell B) is blocked too.
+
     Parameters
     ----------
     df : pd.DataFrame
@@ -240,10 +211,11 @@ def phase1_maha_remerge(
         Same columns/order as ``df``; ``entity_col`` is remapped to
         DSU-root labels.
     stats : dict
-        ``n_candidates``, ``n_dc_in_band``, ``n_rescues``, ``pairs``
-        (list of dicts: src/dst labels, ΔC, D).
+        ``n_candidates``, ``n_dc_in_band``, ``n_rescues``,
+        ``n_blocked_cell_cell``, ``pairs`` (list of dicts: src/dst
+        labels, ΔC, D).
     """
-    from tracer.stitching import deltaC  # local import — avoids cycle
+    from tracer.stitching import _maha_d, deltaC  # local import — avoids cycle
 
     # Pull coherence/ΔC parameters from cfg when available; otherwise use
     # documented defaults that match the bench helper.
@@ -265,12 +237,21 @@ def phase1_maha_remerge(
     keep_mask = ~pd.Series(labels).isin(_SENT).to_numpy()
     keep_df = df.loc[keep_mask].reset_index(drop=True)
     if keep_df.empty:
-        return df, dict(n_candidates=0, n_dc_in_band=0, n_rescues=0, pairs=[])
+        return df, dict(n_candidates=0, n_dc_in_band=0, n_rescues=0,
+                        n_blocked_cell_cell=0, pairs=[])
 
     coord_cols = ["x", "y"] + (["z"] if "z" in df.columns else [])
     by_label = keep_df.groupby(entity_col, sort=False)
     ent_genes: dict[str, np.ndarray] = {}
     ent_coords: dict[str, np.ndarray] = {}
+    # Whole-cell flag per entity, carried per DSU root below (Stitch's has_cell).
+    if "_etype" in keep_df.columns:
+        _is_cell = (keep_df["_etype"].astype(str) == "cell").to_numpy()
+    else:
+        from ._etype import infer_etype_from_label
+        _is_cell = (np.asarray(infer_etype_from_label(
+            keep_df[entity_col].astype(str))).astype(str) == "cell")
+    has_cell: dict[str, bool] = {}
     for lbl, sub in by_label:
         gids = np.array(
             [g2i[g] for g in sub[gene_col].astype(str).unique() if g in g2i],
@@ -278,6 +259,7 @@ def phase1_maha_remerge(
         )
         ent_genes[str(lbl)] = gids
         ent_coords[str(lbl)] = sub[coord_cols].to_numpy(np.float64)
+        has_cell[str(lbl)] = bool(_is_cell[sub.index.to_numpy()].any())
 
     cand = _candidate_pairs(
         df, label_col=entity_col,
@@ -286,6 +268,7 @@ def phase1_maha_remerge(
 
     dsu = _DSU(ent_genes.keys())
     n_dc_in_band = 0
+    n_blocked_cell_cell = 0
     pairs_rescued: list[dict] = []
     for a, b in cand:
         ga, gb = ent_genes.get(a), ent_genes.get(b)
@@ -293,6 +276,13 @@ def phase1_maha_remerge(
             continue
         if ga.size < 2 or gb.size < 2:
             # Coherence undefined for k<2 — skip (matches stitching).
+            continue
+        ra, rb = dsu.find(a), dsu.find(b)
+        if ra == rb:
+            continue
+        if has_cell[ra] and has_cell[rb]:
+            # Never merge two clusters that both contain a cell (Stitch rule).
+            n_blocked_cell_cell += 1
             continue
         # ΔC first — cheap short-circuit before Maha.
         dc = deltaC(
@@ -310,6 +300,7 @@ def phase1_maha_remerge(
             continue
         if d <= float(threshold):
             dsu.union(a, b)
+            has_cell[dsu.find(a)] = has_cell[ra] or has_cell[rb]
             pairs_rescued.append(dict(
                 a=a, b=b, deltaC=float(dc), maha_D=float(d),
                 root=dsu.find(a),
@@ -340,13 +331,15 @@ def phase1_maha_remerge(
         n_candidates=len(cand),
         n_dc_in_band=int(n_dc_in_band),
         n_rescues=len(pairs_rescued),
+        n_blocked_cell_cell=int(n_blocked_cell_cell),
         pairs=pairs_rescued,
     )
     if verbose:
         print(
             f"[phase1_maha_remerge] candidates={stats['n_candidates']} "
             f"dc_in_band={stats['n_dc_in_band']} "
-            f"rescues={stats['n_rescues']}",
+            f"rescues={stats['n_rescues']} "
+            f"blocked_cell_cell={stats['n_blocked_cell_cell']}",
             flush=True,
         )
         for p in pairs_rescued:

@@ -347,14 +347,15 @@ min_local_tx_per_entity = 3
 # Mahalanobis-D RESCUE on borderline-ΔC pairs.
 #
 # The loop OVERRIDES a ΔC reject for candidate pairs whose:
-#     rescue_delta_c_floor < ΔC < 0   AND   D ≤ mahalanobis_d_rescue
+#     ΔC > rescue_delta_c_floor   AND   D ≤ mahalanobis_d_rescue
 # i.e. when composition borderline-rejects AND the two tx clouds are
 # geometrically enmeshed (low Mahalanobis D relative to the pooled
 # covariance structure). Recovers EMT-like cells where the panel's
 # epi/mes anti-correlation makes ΔC reject a legitimate single-cell
-# merge. The ΔC floor protects against fusing engulfment doublets
-# where composition rejects strongly (e.g. jikammne ΔC = -0.49 with
-# D ≈ 0.5 stays split because -0.49 < -0.2 floor).
+# merge. The ΔC floor bounds how strongly composition may reject before
+# geometry can override it. A rescued merge skips cell_delta_c_min and is
+# not charged to cumulative_delta_c_min (merged_c_min still applies). At
+# -0.2 the engulfment doublet jikammne (ΔC = -0.49, D ≈ 0.5) stays split.
 #
 # An earlier veto-direction Maha implementation was superseded — the
 # witness floor `min_local_tx_per_entity` already gates the accept
@@ -365,6 +366,8 @@ min_local_tx_per_entity = 3
 # cell-consolidations that ΔC alone misses). Comment out the line
 # below (or set to "off" via code) to disable.
 mahalanobis_d_rescue = 1.0
+# The rescue is tried whenever Stitch rejects a pair: below deltaC_min, or
+# above it but blocked by cell_delta_c_min or the cumulative budget.
 rescue_delta_c_floor = -0.2
 
 

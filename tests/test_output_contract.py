@@ -72,6 +72,26 @@ def test_segmented_output_single_tracer_id_and_pristine_cell_id():
     assert "UNASSIGNED" not in set(out["tracer_id"].astype(str))
 
 
+def test_unassigned_spellings_match_minus_one():
+    """Xenium/CosMx "UNASSIGNED" and missing ids are read as "-1": same
+    final labels, and the output cell_id keeps the input spelling."""
+    df, panel = _regression_inputs()
+    from tracer.pipeline import run_segmented_pipeline
+    df["cell_id"] = df["cell_id"].astype(str)
+    df.loc[df.index % 5 == 0, "cell_id"] = "-1"   # some unassigned tx
+    ref, _ = run_segmented_pipeline(df.copy(), panel, cfg=load_config())
+    for token in ("UNASSIGNED", "nan", pd.NA):
+        alt = df.copy()
+        alt["cell_id"] = alt["cell_id"].astype("string").replace("-1", token)
+        pristine = alt.set_index("transcript_id")["cell_id"].astype(str)
+        out, _ = run_segmented_pipeline(alt, panel, cfg=load_config())
+        a = ref.set_index("transcript_id")["tracer_id"].astype(str)
+        b = out.set_index("transcript_id")["tracer_id"].astype(str)
+        assert (a.reindex(b.index) == b).all()
+        restored = out.set_index("transcript_id")["cell_id"].astype(str)
+        pd.testing.assert_series_equal(restored.reindex(pristine.index), pristine)
+
+
 def test_partition_nonempty_and_etype_consistent():
     df, panel = _regression_inputs()
     from tracer.pipeline import run_segmented_pipeline
